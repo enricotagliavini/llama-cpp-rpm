@@ -30,7 +30,19 @@
  
  %if %{with rocm}
  %global build_hip ON
-@@ -47,6 +59,12 @@
+@@ -39,7 +51,10 @@
+ #  759 |     asm volatile("v_dot2_f32_f16 %0, %1, %2, %0" : "+v"(acc) : "v"(v), "v"(u));
+ #
+ # need our own gpu list, without gfx1250
+-%global rocm_gpu_list "gfx9-generic;gfx942;gfx950;gfx10-1-generic;gfx10-3-generic;gfx1100;gfx1101;gfx1102;gfx1103;gfx1150;gfx1151;gfx1152;gfx1153;gfx1170;gfx1171;gfx1200;gfx1201"
++# gfx1170 and gfx1171 (RDNA4) are not a valid HIP build target on Fedora 44 with
++# ROCm 7.1 (no matching hardware/driver support), so keeping them makes the AMD
++# codegen fail. Revisit on Fedora 45 / Fedora 46 where they should build for sure.
++%global rocm_gpu_list "gfx9-generic;gfx942;gfx950;gfx10-1-generic;gfx1100;gfx1101;gfx1102;gfx1103;gfx1150;gfx1151;gfx1152;gfx1153;gfx1200;gfx1201"
+ 
+ %if %{with vulkan}
+ %global build_vulkan ON
+@@ -47,6 +62,12 @@
  %global build_vulkan OFF
  %endif
  
@@ -43,7 +55,7 @@
  Name:           llama-cpp
  Summary:        Port of Facebook's LLaMA model in C/C++
  
-@@ -102,9 +120,6 @@
+@@ -102,9 +123,6 @@
  BuildRequires:  rocm-runtime-devel
  BuildRequires:  rocm-rpm-macros
  BuildRequires:  rocminfo
@@ -53,7 +65,7 @@
  %endif
  
  %if %{with vulkan}
-@@ -112,6 +127,9 @@
+@@ -112,6 +130,9 @@
  BuildRequires:  spirv-headers-devel
  BuildRequires:  vulkan-loader-devel
  %endif
@@ -63,7 +75,7 @@
  
  Requires:       curl
  Recommends:     numactl
-@@ -134,6 +152,52 @@
+@@ -134,6 +155,52 @@
  serves as the main playground for developing new features for the
  ggml library.
  
@@ -116,7 +128,7 @@
  %package devel
  Summary:        Port of Facebook's LLaMA model in C/C++
  Requires:       %{name}%{?_isa} = %{version}-%{release}
-@@ -212,6 +276,12 @@
+@@ -212,6 +279,12 @@
      -DGGML_HIP=%{build_hip} \
      -DGGML_OPENMP=OFF \
      -DGGML_VULKAN=%{build_vulkan} \
@@ -129,7 +141,7 @@
  %if %{with check}
      -DGPU_TARGETS=${gpu} \
  %else
-@@ -266,6 +336,9 @@
+@@ -266,6 +339,9 @@
  %{_bindir}/llama-tts
  %if %{with dl_backend}
  %dir %{_libdir}/ggml
@@ -139,7 +151,7 @@
  %else
  %{_bindir}/llama-cvector-generator
  %{_bindir}/llama-export-lora
-@@ -278,6 +351,24 @@
+@@ -278,6 +354,24 @@
  %endif
  %endif
  
@@ -164,7 +176,7 @@
  %files devel
  %dir %{_libdir}/cmake/llama
  %dir %{_libdir}/cmake/ggml
-@@ -294,17 +385,6 @@
+@@ -294,17 +388,6 @@
  %{_libdir}/cmake/llama/*.cmake
  %{_libdir}/cmake/ggml/*.cmake
  %{_libdir}/pkgconfig/llama.pc

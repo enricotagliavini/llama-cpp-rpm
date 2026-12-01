@@ -51,7 +51,10 @@
 #  759 |     asm volatile("v_dot2_f32_f16 %0, %1, %2, %0" : "+v"(acc) : "v"(v), "v"(u));
 #
 # need our own gpu list, without gfx1250
-%global rocm_gpu_list "gfx9-generic;gfx942;gfx950;gfx10-1-generic;gfx10-3-generic;gfx1100;gfx1101;gfx1102;gfx1103;gfx1150;gfx1151;gfx1152;gfx1153;gfx1170;gfx1171;gfx1200;gfx1201"
+# gfx1170 and gfx1171 (RDNA4) are not a valid HIP build target on Fedora 44 with
+# ROCm 7.1 (no matching hardware/driver support), so keeping them makes the AMD
+# codegen fail. Revisit on Fedora 45 / Fedora 46 where they should build for sure.
+%global rocm_gpu_list "gfx9-generic;gfx942;gfx950;gfx10-1-generic;gfx1100;gfx1101;gfx1102;gfx1103;gfx1150;gfx1151;gfx1152;gfx1153;gfx1200;gfx1201"
 
 %if %{with vulkan}
 %global build_vulkan ON
