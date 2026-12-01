@@ -1,18 +1,26 @@
 --- a/llama-cpp.spec
 +++ b/llama-cpp.spec
-@@ -8,7 +8,10 @@
+@@ -7,8 +7,17 @@
+ %global build_test OFF
  %endif
  
- # use dispatch, dl feature to dynamically pick backend
+-# use dispatch, dl feature to dynamically pick backend
 -%bcond_with dl_backend
-+# On by default: this is what lets the optional GPU backend .so modules live in
-+# their own directory (a dedicated ggml backend dir) and be split into separate
-+# subpackages.
-+%bcond_without dl_backend
++# use dispatch, dl feature to dynamically pick backend.
++#
++# This is forced ON (below) — it is not a real build option. We %%global it rather
++# than using %%bcond_with so the carry-over patch stays a single line instead of
++# flipping a %%bcond on every sync. Splitting the GPU backends into separate
++# top-level packages only works when this feature is on: it lets the optional GPU
++# backend .so modules live in their own directory (a dedicated ggml backend dir)
++# instead of being linked into the llama-server binary. Without it, every backend
++# is linked into that one binary, so any backend .so missing at run time would
++# leave an unresolved symbol and fail to link/run.
++%global with_dl_backend 1
  %if %{with dl_backend}
  %global build_dl ON
  %global ggml_backend_dir %{_libdir}/ggml
-@@ -23,6 +26,9 @@
+@@ -23,6 +32,9 @@
  %endif
  # Needs a maintainer
  %bcond_without vulkan
@@ -22,7 +30,7 @@
  
  %if %{with rocm}
  %global build_hip ON
-@@ -47,6 +53,12 @@
+@@ -47,6 +59,12 @@
  %global build_vulkan OFF
  %endif
  
@@ -35,7 +43,7 @@
  Name:           llama-cpp
  Summary:        Port of Facebook's LLaMA model in C/C++
  
-@@ -102,9 +114,6 @@
+@@ -102,9 +120,6 @@
  BuildRequires:  rocm-runtime-devel
  BuildRequires:  rocm-rpm-macros
  BuildRequires:  rocminfo
@@ -45,7 +53,7 @@
  %endif
  
  %if %{with vulkan}
-@@ -112,6 +121,9 @@
+@@ -112,6 +127,9 @@
  BuildRequires:  spirv-headers-devel
  BuildRequires:  vulkan-loader-devel
  %endif
@@ -55,7 +63,7 @@
  
  Requires:       curl
  Recommends:     numactl
-@@ -134,6 +146,52 @@
+@@ -134,6 +152,52 @@
  serves as the main playground for developing new features for the
  ggml library.
  
@@ -108,7 +116,7 @@
  %package devel
  Summary:        Port of Facebook's LLaMA model in C/C++
  Requires:       %{name}%{?_isa} = %{version}-%{release}
-@@ -212,6 +270,12 @@
+@@ -212,6 +276,12 @@
      -DGGML_HIP=%{build_hip} \
      -DGGML_OPENMP=OFF \
      -DGGML_VULKAN=%{build_vulkan} \
@@ -121,7 +129,7 @@
  %if %{with check}
      -DGPU_TARGETS=${gpu} \
  %else
-@@ -266,6 +330,9 @@
+@@ -266,6 +336,9 @@
  %{_bindir}/llama-tts
  %if %{with dl_backend}
  %dir %{_libdir}/ggml
@@ -131,7 +139,7 @@
  %else
  %{_bindir}/llama-cvector-generator
  %{_bindir}/llama-export-lora
-@@ -278,6 +345,24 @@
+@@ -278,6 +351,24 @@
  %endif
  %endif
  
@@ -156,7 +164,7 @@
  %files devel
  %dir %{_libdir}/cmake/llama
  %dir %{_libdir}/cmake/ggml
-@@ -294,17 +379,6 @@
+@@ -294,17 +385,6 @@
  %{_libdir}/cmake/llama/*.cmake
  %{_libdir}/cmake/ggml/*.cmake
  %{_libdir}/pkgconfig/llama.pc

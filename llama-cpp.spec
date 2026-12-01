@@ -7,11 +7,17 @@
 %global build_test OFF
 %endif
 
-# use dispatch, dl feature to dynamically pick backend
-# On by default: this is what lets the optional GPU backend .so modules live in
-# their own directory (a dedicated ggml backend dir) and be split into separate
-# subpackages.
-%bcond_without dl_backend
+# use dispatch, dl feature to dynamically pick backend.
+#
+# This is forced ON (below) — it is not a real build option. We %%global it rather
+# than using %%bcond_with so the carry-over patch stays a single line instead of
+# flipping a %%bcond on every sync. Splitting the GPU backends into separate
+# top-level packages only works when this feature is on: it lets the optional GPU
+# backend .so modules live in their own directory (a dedicated ggml backend dir)
+# instead of being linked into the llama-server binary. Without it, every backend
+# is linked into that one binary, so any backend .so missing at run time would
+# leave an unresolved symbol and fail to link/run.
+%global with_dl_backend 1
 %if %{with dl_backend}
 %global build_dl ON
 %global ggml_backend_dir %{_libdir}/ggml
