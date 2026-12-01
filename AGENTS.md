@@ -64,12 +64,9 @@ This repo keeps `main` as its working branch. There is only **one** git remote:
 
 - `origin` — **push to this repo** (your home repo, `enricotagliavini/llama-cpp-rpm`); this is where commits land.
 
-The Fedora source is **not** a remote — it is the pristine `fedora-src/` submodule (see "Repository layout"), whose remote URL is fetch-only. The submodule tracks its own `rawhide` branch (Fedora's main development line); bumping the version means pointing the submodule at the tip of that branch (`git submodule update --remote fedora-src`, or pinning a known commit), never by pushing to a Fedora remote.
+The Fedora source is **not** a remote — it is the pristine `fedora-src/` submodule (see "Repository layout"), whose remote URL is fetch-only. The submodule tracks its own `rawhide` branch (Fedora's main development line); **bumping the version means running `./tools/sync.sh`** (which fetches `rawhide` and advances the pointer), never by moving the pointer by hand or by pushing to a Fedora remote.
 
-- **The submodule pointer is a commit.** Bumping Fedora means `git submodule
-  update --remote fedora-src` (or pinning a known commit); commit that pointer
-  change together with any regenerated patches — do not leave it uncommitted
-  (fedpkg's dirty-check would fail; see "fedpkg / git interaction").
+- **The submodule pointer is a commit.** `./tools/sync.sh` advances it; commit the pointer change together with any regenerated patches — do not leave it uncommitted (fedpkg's dirty-check would fail; see "fedpkg / git interaction").
 
 ## Build backends (current, single-package state)
 
@@ -102,172 +99,44 @@ Each backend package requires the base package so its library is usable.
 
 ## Change-carry-over workflow (chosen: patch-based / layered repo)
 
-Goal: keep this repo in sync with Fedora and carry our own changes over with
-minimal friction — pull Fedora changes, then re-apply or carry over our own
-changes as easily as possible, with our diffs isolated and reviewable against
-current Fedora.
+### TL;DR — do this
+- **Bump / carry over changes:** `./tools/sync.sh` (optionally `./tools/sync.sh "msg"`).
+  - Happy path: fetch `rawhide` → advance the submodule → **re-materialize the root** → re-apply `patches/` → commit. It never pushes; it prints a reminder.
+  - Stale patch: it **stops without committing** and writes `tools/.sync-failure.json`. Go to "Regenerate a stale patch".
+- **Regenerate a stale patch:**
+  1. Edit the working tree to the new intent (at this point `fedora-src` is already at the new commit and the stale patch was **not** applied, so your edits sit on pristine upstream + the surviving earlier patches).
+  2. `./tools/regen-patch.sh patches/0001-llama-cpp.spec.diff` (rewrites that patch in place; `--to /tmp/p` stages the result elsewhere for inspection).
+  3. `./tools/sync.sh` — confirm the regenerated patch(es) apply cleanly, then commit + push.
+- **Always commit the submodule pointer + regenerated patches together**, and push manually (`sync.sh` never pushes). See "fedpkg / git interaction".
 
-**Model (layered repo):**
+### Mental model — why it's laid out this way
+**Layered repo:** `fedora-src/` is a **pristine Fedora source git submodule** (never edited directly). `patches/` is the **canonical, reproducible record of "our changes."** The root working tree = *copies* of `fedora-src/`'s tracked files + `patches/` applied on top — and that is what we commit. `patches/` is the source of truth; the committed tree is derived from it.
 
-- `fedora-src/` is a **pristine Fedora source git submodule** (Fedora dist-git pinned to a
-  commit) — never edited directly.
-- `patches/` holds our patch files — the **canonical, reproducible record of
-  "our changes."**
-- The **root working tree = *copies* of `fedora-src/`'s tracked files +
-  `patches/` applied on top**, and *that is what we commit.* `patches/` is the
-  source of truth; the committed tree is derived from it. The copies are
-  refreshed by `tools/sync.sh`'s **re-materialize** step on every sync, so
-  unmodified files stay fresh as long as you sync through the loop (not by
-  moving the submodule pointer by hand). The Fedora version is tracked by the
-  **submodule pointer**, not by repo commits (so our history stays isolated and
-  reviewable against the submodule's own branch — `git -C fedora-src diff
-  <base>..<branch>`).
+- The Fedora version is tracked by the **submodule pointer**, not by repo commits — so our history stays isolated and reviewable against the submodule's own branch: `git -C fedora-src diff <base>..<branch>`.
+- `tools/sync.sh`'s **re-materialize** step refreshes the unmodified copies on every sync, so unmodified files stay fresh only if you sync through the loop — **not** by moving the submodule pointer by hand.
 
-**Why:** patch-based converts stale-patch recovery into "regenerate a diff"
-rather than resolving a conflict, which keeps the loop automatable and easy for
-an AI agent to adjust.
+**Don't:** edit `fedora-src/` files directly · move the submodule pointer by hand · commit a root-tree snapshot that wasn't produced by `tools/sync.sh` (a bare `git submodule update --remote fedora-src` moves the pointer but leaves the root's unmodified files stale).
 
-**Carry-over = run `tools/sync.sh` (never move the pointer by hand):**
+**Why patch-based:** it converts stale-patch recovery into "regenerate a diff" rather than resolving a conflict, which keeps the loop automatable. The only thing it can't automate is the *semantic* call on what a stale patch should say when Fedora genuinely changed something — the structured failure report (below) makes that edit as trivial as possible.
 
-```bash
-./tools/sync.sh                    # happy path: fetch, advance submodule,
-                                   # re-materialize root, re-apply patches, commit
-./tools/sync.sh "custom commit msg" # optional explicit commit message
-```
+### Tools
+| Script | Role |
+| --- | --- |
+| `tools/sync.sh` | **Forward sync + fail-fast reporter.** Fetch `rawhide` → advance submodule → re-materialize root → re-apply `patches/` (sorted) → stage the explicit delta (submodule pointer + dist-git root files + `patches/`) → commit. Never pushes. On a stale patch it writes `tools/.sync-failure.json` and stops without committing. Internals: its header comment. |
+| `tools/regen-patch.sh` | **Regenerate a stale patch** from the edited working tree; self-verifies before you commit. Internals: its header comment. |
 
-This is the single path that bumps the version. It advances the submodule,
-**re-materializes the root tree from Fedora's tracked files** (this is what
-keeps unmodified files fresh), re-applies `patches/`, commits the delta
-(submodule pointer + materialized root files + regenerated patches), and
-prints a push reminder. **Do not** bump with `git submodule update --remote
-fedora-src` alone: that only moves the pointer and leaves the root's unmodified
-files stale; the re-materialize must stay paired with the bump. Likewise, never
-commit a root-tree snapshot that wasn't produced by `tools/sync.sh` --
-hand-editing and committing the materialized files out of band breaks the
-patch-based carry-over.
+Run `sync.sh` to sync, `regen-patch.sh` to fix what it flags. Don't hand-edit `patches/` to carry a bump — regenerate so the patch stays a clean diff against the new upstream.
 
-**Automation (as far as possible):**
+### Gotchas
+- **Commit the pointer + patches together, push manually.** `fedpkg build` refuses a dirty or unpushed tree and builds from the pushed commit hash, not the working tree — see "fedpkg / git interaction".
+- **Keep stray files out of the committed tree** (`.bak`/`.orig`/`.withcuda` spec copies, `cuda.patch`, etc.) — untracked files make `fedpkg build` fail — see "Work-tree helpers".
+- **Patch hygiene to minimize staleness:** keep patches small and focused, version-guarded, free of hard line-number dependencies.
+- **Editing the scripts only:** `git -C <dir> apply <patch>` resolves the *patch path* relative to `<dir>` (its own cwd), not the process cwd — so pass an absolute path to find the file (the patch's internal `a//b/` paths still apply correctly against `<dir>`'s tree). Both tool scripts must do this; `sync.sh` runs `git apply` **without** `-C`, so its `patches/…` paths resolve against the repo root.
 
-- A repeatable **sync loop** (happy path, no Fedora conflict) is fully
-  automated: fetch the submodule's `rawhide` branch → point the submodule
-  pointer at the new tip → **re-materialize the root** from the submodule's
-  tracked files → apply patches → commit the delta → (reminder to push).
-- When a patch goes stale, the loop **fails fast** and emits a **structured
-  failure report** so an AI coding agent can regenerate just that patch: which
-  patch, which hunk, the new Fedora context around the failed hunk, and our
-  intent (the original patch).
-- **Patch hygiene** to minimize staleness: keep patches small and focused,
-  version-guarded, and free of hard line-number dependencies.
-
-**Honest boundary:** the fetch/apply/verify/report loop is fully automated.
-The one thing we cannot fully automate is the semantic judgment of *what a
-stale patch should say* when Fedora genuinely changed something — but the
-structured report makes that edit as trivial as possible for an AI agent.
-
-**Not chosen (for reference):** a golden-pair / diff-on-demand variant exists,
-where "our changes" are always `git diff fedora-src.golden ours.golden` (never
-stale, but requires keeping `fedora-src.golden` updated and is less standard).
-Patch-based was chosen for isolation, reviewability, and dist-git convention.
-
-### Sync loop (`tools/sync.sh`)
-
-The carry-over loop itself is committed in `tools/sync.sh` (not part of the
-derived dist-git tree — the dist-git root files come only from `fedora-src/`
-+ `patches/`). Run it to sync:
-
-```bash
-./tools/sync.sh                    # happy path: fetch → advance submodule →
-                                   # re-materialize root → re-apply patches → commit
-./tools/sync.sh "custom commit msg" # optional explicit commit message
-```
-
-Behavior:
-
-1. Fetch the submodule's own `rawhide` branch and move the submodule pointer to
-   its tip.
-2. Re-materialize the root from Fedora's tracked files, so the tree always
-   reflects the pristine Fedora snapshot (minus our patches).
-3. Re-apply `patches/` in sorted order (`git apply`).
-4. If everything applies, stage the delta — submodule pointer + the dist-git
-   root files — using an **explicit** `git add` path list (never `git add -A`,
-   so `deleteme/` is never staged), then commit. **Push is not automatic**; a
-   reminder is printed.
-5. If a patch does not apply, the loop emits a **structured failure report**
-   (JSON written to `tools/.sync-failure.json`, plus the failing patch's target
-   file contents) and **stops without committing** — the submodule pointer
-   advance is discarded. The report names the patch, its target file, the new
-   Fedora commit, the `git apply` error, and our intent (the patch itself),
-   with steps to regenerate it. Then fix the patch and re-run.
-
-The failure report file is git-ignored (`tools/.gitignore`) so it never trips
-`fedpkg`'s dirty-check.
-
-### Stale-patch regeneration (`tools/regen-patch.sh`)
-
-When `sync.sh` reports a stale patch, regenerate just that one (leaving the
-surviving patches untouched) with `tools/regen-patch.sh`. Run it *after* editing
-the working tree to the new intent:
-
-```bash
-./tools/regen-patch.sh patches/0001-llama-cpp.spec.diff          # overwrite in place
-./tools/regen-patch.sh patches/0001-llama-cpp.spec.diff --to /tmp/p   # write to a dir
-```
-
-Behavior:
-
-1. Reconstructs the **pre-patch baseline** in a temp directory — pristine
-   Fedora (materialized from the submodule) plus every patch that sorts
-   *before* the target, applied in order. It deliberately does **not** diff
-   against `HEAD`: HEAD still carries the old, now-replaced patch, so doing so
-   would double-apply the stale hunk.
-2. Diffs that baseline against your edited working tree **for every file tracked
-   in the submodule** and writes **one patch per differing file** — a fresh
-   patch for each file whose content differs. Files already in the pre-patch
-   baseline that match the working tree are skipped, so in the common
-   single-file case this rewrites just that one patch. Your in-progress edits
-   are never clobbered, and the real working tree is left read-only (only the
-   generated patch files are written).
-3. **Numbering:** each patch is named `<N>-<tracked-filename>.diff`. A file in a
-   subdirectory is flattened into the name (`plans/full.fmf` →
-   `0004-plans-full.fmf.diff`); the real path is preserved in the patch's
-   `a//b/` headers, so it still applies to `plans/full.fmf`. If the file already
-   has a patch (e.g. `0001-llama-cpp.spec.diff`), its numeric prefix is reused;
-   brand-new files are appended after the highest existing number. A number is
-   consumed only when a patch is actually emitted, so a file that matches the
-   pre-patch baseline is skipped without leaving a gap. Patch numbers stay
-   stable across regens, are independent of which patch you targeted, and never
-   orphan a patch.
-4. Self-verifies: applies **every** generated patch to a fresh copy of the
-   baseline and confirms the whole tree reproduces your edited working tree.
-   Exits non-zero with a diagnostic if it does not, so a bad patch is caught
-   before commit.
-
-Guards: errors (without truncating the existing patch) if the current patch
-does not parse — add/rename patches are not supported (edit-only) — and
-tolerates a trailing timestamp on the current patch's `a/<file>` header; warns
-and exits 0 if your edit matches the baseline (empty patch); overwriting in
-place keeps the old patch recoverable from git history. `--to <dir>` takes a
-**directory**: it writes the generated patches there (staging them for
-inspection without touching the real patch set), whereas without `--to` each
-file rewrites its own existing patch in place. This script is the
-regeneration half of the carry-over loop;
-`sync.sh` stays the forward-sync + failure-reporter. Commit the regenerated
-patch(es) together with any bumped submodule pointer (see "fedpkg / git interaction").
-
-### Tooling note: `git -C` + `apply`
-
-`git -C <dir> apply <patch>` resolves the **patch file path** relative to `<dir>`
-— its own cwd — **not** the process cwd, so a relative `patches/…` path fails to
-open ("No such file or directory"). Pass an **absolute** path to the patch file
-to find it; the patch's internal `a//b/` paths still apply correctly against
-`<dir>`'s tree regardless.
-
-Both tool scripts use `git apply` under `<dir>` and must therefore pass absolute
-patch paths. `regen-patch.sh` applies surviving patches into a temp baseline and
-self-verifies against another temp dir, so both of its `git -C … apply` calls use
-absolute paths (`"$ABS_PATCH_DIR/$p"` and `$(absolutize "$OUT")`). The forward
-`sync.sh` loop runs `git apply` **without** `-C`, so its `patches/…` paths
-resolve against the repo root and stay correct.
+### Deep dive (optional)
+- **`sync.sh` internals:** 4 phases — (1) fetch + advance the submodule to the tip of `rawhide`, (2) re-materialize the root from pristine tracked files, (3) re-apply `patches/` in sorted order (`git apply`): a patch that applies forward is applied, one that only applies in reverse is skipped as already-applied, one that does neither is stale → the loop stops and writes the report, (4) stage via an **explicit** `git add` path list (never `git add -A`, so `deleteme/` is never staged) or report "up to date". The failure report records the patch, its target file, the new upstream commit, the `git apply` error, and `our_intent` (the patch itself), with steps to regenerate it.
+- **`regen-patch.sh` internals:** reconstructs the **pre-patch baseline** in a temp dir (pristine upstream + every patch that sorts *before* the target, applied in order — deliberately **not** `HEAD`, which would double-apply the stale hunk), diffs it against your edited working tree **per tracked file** (one patch per differing file; files matching the baseline are skipped, so the common single-file case rewrites just one patch), then **self-verifies** by applying every generated patch to a fresh baseline copy and confirming the tree matches. Numbering is `<N>-<tracked-filename>.diff`; a file in a subdirectory is flattened into the name (`plans/full.fmf` → `0004-plans-full.fmf.diff`) but the real path is preserved in the patch's `a//b/` headers. `--to <dir>` writes elsewhere for inspection; without it each file rewrites its own patch in place (old patch still recoverable from git history).
+- **Not chosen (for reference):** a golden-pair / diff-on-demand variant ("our changes" = `git diff fedora-src.golden ours.golden`, never stale) was considered but rejected — it needs a kept-updated golden pair and is less standard than the patch-based approach.
 
 ### fedpkg / git interaction (build tooling)
 

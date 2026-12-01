@@ -28,8 +28,8 @@
 #
 # This script is read-only with respect to the real tree: on success it only
 # writes the new patch file (default: overwriting the stale patch, which is
-# still recoverable from git history); if the current patch does not parse it
-# errors out WITHOUT truncating it.
+# still recoverable from git history); regeneration diffs pristine upstream
+# against your edited tree — it never reads the old patch's content.
 #
 set -euo pipefail
 
