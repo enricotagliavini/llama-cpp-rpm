@@ -355,7 +355,7 @@ rm -rf %{buildroot}%{_bindir}/test-*
 %endif
 
 # The GPU backend modules above ship in their own subpackages (declared before
-# %package devel). Each %files block is named after its package so assignment is
+# %%package devel). Each %%files block is named after its package so assignment is
 # unambiguous.
 %if %{with cuda}
 %files cuda
