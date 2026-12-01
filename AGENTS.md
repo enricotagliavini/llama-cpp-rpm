@@ -77,8 +77,10 @@ All backends are folded into one package, switched on/off via spec macros:
 
 - **ROCm / HIP** — `%bcond_with rocm`, enabled only on non-x86_64 (AMD GPUs);
   sets `GGML_HIP`, a restricted `rocm_gpu_list` (excludes `gfx1250`).
-- **Vulkan** — `%bcond_with vulkan`; sets `GGML_VULKAN`.
-- **CUDA** — `GGML_CUDA=ON`, `cuda-toolkit` BuildRequires,
+- **Vulkan** — `%bcond_without vulkan` (OFF by default; enable with `--with
+  vulkan`); sets `GGML_VULKAN`.
+- **CUDA** — `%bcond_without cuda` (OFF by default; enable with `--with cuda`);
+  sets `GGML_CUDA`, `cuda-toolkit` BuildRequires,
   `CMAKE_CUDA_COMPILER=/usr/local/cuda-13.5/bin/nvcc`.
 
 These `%if` gates and the `%files` backend sections are the reference points for
@@ -295,6 +297,44 @@ patches, commit them *together* with the new submodule pointer. Keep stray
 helper files out of the committed tree (commit, ignore, or delete them) —
 untracked files make `fedpkg build` fail.
 
+### Quick sanity checks (fast — no full compile)
+
+Before a full build, use these quick checks to validate a spec or patch change.
+They don't compile the sources, so they finish in seconds to a few minutes and
+catch most mistakes — spec parse errors, `sources/` digest mismatches, stale
+patches, and broken `%bcond`/`%if %{with}` gating — without waiting for a
+compile.
+
+- **`fedpkg srpm` — the go-to quick sanity check.** Runs `rpmbuild -bs` on the
+  local spec + `sources/`. It does not check the repo and does not compile, but
+  it *does* run `%prep`, so it also verifies that `patches/` apply cleanly and
+  the `%prep` edits (the `sed` lines) run. Run it first for any spec or patch
+  change: it catches spec-parse errors, `sources/` digest mismatches, and stale
+  patches in one shot. (This is also the command to build a local SRPM of
+  uncommitted changes — `fedpkg build` refuses to run on a dirty or unpushed
+  tree; see "fedpkg / git interaction".)
+- **`rpmbuild -bp` BuildRequires resolution** — rpmbuild resolves `BuildRequires`
+  *before* `%prep`, so a dependency-check failure reveals whether `%bcond` /
+  `%if %{with}` gating evaluates correctly (e.g. enabling a backend pulls its
+  BuildRequires into the required list).
+
+### Additional quick checks (optional)
+
+For finer-grained validation without a full compile:
+
+- **Per-backend gating** — override a `%bcond` from the CLI (no spec edit) and
+  watch which `BuildRequires` appear: `rpmbuild -bp --with vulkan`,
+  `rpmbuild -bp --with check`, `rpmbuild -bp --with cuda`. A missing or
+  unexpected dependency proves the gate mis-evaluates.
+- **Arch gating** — `rpmbuild -bp --target aarch64` exercises the `%ifarch x86_64`
+  ROCm gate (ROCm flips ON off-x86_64) and `ExclusiveArch`; catches arch-gating
+  bugs that x86_64 builds hide.
+- **Dependency inspection** — after `fedpkg srpm`, `rpm -qpR <srpm>` lists the
+  SRPM's resolved Requires/BuildRequires in seconds (and `rpm -qpi <srpm>`
+  checks emitted metadata).
+- **Fastest path** — `rpmbuild -bp --nodeps` skips dependency resolution and
+  validates only `%prep` + patch application when deps aren't the question.
+
 ### Full build for testing (expensive — confirm first)
 
 A **full build + test** (e.g. `fedpkg test` / tmt `plans/full.fmf`, or a real
@@ -304,17 +344,8 @@ backend (`libggml-cuda`, `-hip`, `-vulkan`) with their CUDA/HIP/ROCm
 toolchains.
 
 **Rule:** never attempt a full build for testing on your own initiative. Always
-get explicit user confirmation first. When you only need to validate a spec or
-patch change, prefer the cheap verification steps below that don't compile the
-sources:
-
-- **`fedpkg srpm`** (local SRPM) — `rpmbuild -bs` on the local spec +
-  `sources/`; does not check the repo, does not compile.
-- **`rpmbuild -bp` BuildRequires resolution** — rpmbuild resolves `BuildRequires`
-  *before* `%prep`, so a dependency-check failure reveals whether `%bcond` /
-  `%if %{with}` gating evaluates correctly (e.g. it pulled `cuda-toolkit` into
-  the required list, proving `%bcond_without cuda` → `%if %{with cuda}` →
-  `BuildRequires: cuda-toolkit` is ON by default).
+get explicit user confirmation first. Use the quick sanity checks above instead
+when you only need to validate a spec or patch change.
 
 A full compile is only justified when you need to exercise `%cmake` / `%files`
 gating or actually run the tests.
