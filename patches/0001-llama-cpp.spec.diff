@@ -1,16 +1,28 @@
 --- a/llama-cpp.spec
 +++ b/llama-cpp.spec
-@@ -53,7 +53,8 @@
+@@ -8,7 +8,10 @@
  %endif
- # broken on stx halo b9781
+ 
+ # use dispatch, dl feature to dynamically pick backend
+-%bcond_with dl_backend
++# On by default: this is what lets the optional GPU backend .so modules live in
++# their own directory (a dedicated ggml backend dir) and be split into separate
++# subpackages.
++%bcond_without dl_backend
+ %if %{with dl_backend}
+ %global build_dl ON
+ %global ggml_backend_dir %{_libdir}/ggml
+@@ -23,6 +26,9 @@
+ %endif
  # Needs a maintainer
--%bcond_with vulkan
-+%bcond_without vulkan
+ %bcond_without vulkan
++# Primary GPU path on x86_64 (no ROCm there). Kept off by the toolchain gap;
++# enabled with --with cuda or by shipping cuda-toolkit in the build root.
 +%bcond_without cuda
  
  %if %{with rocm}
  %global build_hip ON
-@@ -78,6 +79,12 @@
+@@ -47,6 +53,12 @@
  %global build_vulkan OFF
  %endif
  
@@ -20,51 +32,52 @@
 +%global build_cuda OFF
 +%endif
 +
- BuildRequires:  cmake
- BuildRequires:  curl
- BuildRequires:  git
-@@ -88,6 +95,9 @@
- BuildRequires:  libcurl-devel
- BuildRequires:  gcc-c++
- BuildRequires:  openmpi
-+%if %{with cuda}
-+BuildRequires:  cuda-toolkit
-+%endif
+ Name:           llama-cpp
+ Summary:        Port of Facebook's LLaMA model in C/C++
  
- %if %{with check}
- BuildRequires:  python3-devel
-@@ -108,9 +118,6 @@
- BuildRequires:  hipblas-devel
+@@ -102,9 +114,6 @@
  BuildRequires:  rocm-runtime-devel
  BuildRequires:  rocm-rpm-macros
+ BuildRequires:  rocminfo
 -
 -Requires:       hipblas
 -Requires:       rocblas
  %endif
  
  %if %{with vulkan}
-@@ -140,6 +147,51 @@
+@@ -112,6 +121,9 @@
+ BuildRequires:  spirv-headers-devel
+ BuildRequires:  vulkan-loader-devel
+ %endif
++%if %{with cuda}
++BuildRequires:  cuda-toolkit
++%endif
+ 
+ Requires:       curl
+ Recommends:     numactl
+@@ -134,6 +146,52 @@
  serves as the main playground for developing new features for the
  ggml library.
  
 +# Optional GPU backend libraries are split into their own top-level
-+# subpackages (see the modularity plan in AGENTS.md). Each one requires the
-+# base package at the exact same release so a backend and its CLI tools can
-+# never be installed at diverging versions.
++# subpackages (see the modularity plan in AGENTS.md). Each one installs its
++# libggml-*.so module into the dynamically loaded backend directory and requires
++# the base package at the exact same release, so a
++# backend and its CLI tools can never be installed at diverging versions.
 +%if %{with cuda}
 +%package cuda
 +Summary:        CUDA backend for %{name}
 +Requires:       %{name}%{?_isa} = %{version}-%{release}
-+# CUDA runtime + cuBLAS + driver sonames. The NEEDED ones are also pulled in
-+# by the automatic dependency generator, but list them explicitly so the
-+# intent is clear and a missing libcuda.so.1 cannot slip through.
++# CUDA runtime + cuBLAS + driver sonames. The ones actually NEEDED are also
++# pulled in by the automatic dependency generator, but listing them here keeps
++# the intent explicit so a missing libcuda.so.1 cannot slip through.
 +Requires:       libcublas.so.13()(64bit)
 +Requires:       libcudart.so.13()(64bit)
 +Requires:       libcuda.so.1()(64bit)
 +
 +%description cuda
 +The CUDA GPU backend for the ggml library used by %{name}.
-+Provides the %{name}/libggml-cuda.so module, which the CLI tools
++Provides %{_libdir}/ggml/libggml-cuda.so, which the CLI tools
 +load dynamically at runtime.
 +%endif
 +
@@ -75,7 +88,7 @@
 +
 +%description vulkan
 +The Vulkan GPU backend for the ggml library used by %{name}.
-+Provides the %{name}/libggml-vulkan.so module, which the CLI tools
++Provides %{_libdir}/ggml/libggml-vulkan.so, which the CLI tools
 +load dynamically at runtime.
 +%endif
 +
@@ -88,87 +101,68 @@
 +
 +%description hip
 +The ROCm/HIP GPU backend for the ggml library used by %{name}.
-+Provides the %{name}/libggml-hip.so module, which the CLI tools
++Provides %{_libdir}/ggml/libggml-hip.so, which the CLI tools
 +load dynamically at runtime.
 +%endif
 +
  %package devel
  Summary:        Port of Facebook's LLaMA model in C/C++
  Requires:       %{name}%{?_isa} = %{version}-%{release}
-@@ -219,16 +271,21 @@
- %cmake \
-     -DCMAKE_INSTALL_LIBDIR=%{_lib} \
-     -DCMAKE_SKIP_RPATH=ON \
--    -DGGML_AVX=OFF \
--    -DGGML_AVX2=OFF \
-+    -DGGML_BACKEND_DL=ON \
-+    -DGGML_BACKEND_DIR=%{_libdir}/%{name} \
-+    -DGGML_AVX=ON \
-+    -DGGML_AVX_VNNI=OFF \
-+    -DGGML_AVX2=ON \
-     -DGGML_AVX512=OFF \
-     -DGGML_AVX512_VBMI=OFF \
-     -DGGML_AVX512_VNNI=OFF \
--    -DGGML_FMA=OFF \
--    -DGGML_F16C=OFF \
-+    -DGGML_FMA=ON \
-+    -DGGML_F16C=ON \
+@@ -212,6 +270,12 @@
      -DGGML_HIP=%{build_hip} \
+     -DGGML_OPENMP=OFF \
      -DGGML_VULKAN=%{build_vulkan} \
-     -DGPU_TARGETS=%{rocm_gpu_list} \
 +    -DGGML_CUDA=%{build_cuda} \
-+    %{?with_cuda:-DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.5/bin/nvcc -DCMAKE_CUDA_FLAGS="-Xcompiler -fPIC" -DGGML_NATIVE=OFF} \
-     -DLLAMA_BUILD_EXAMPLES=%{build_examples} \
-     -DLLAMA_BUILD_IS_DEV=OFF \
-     -DLLAMA_BUILD_TESTS=%{build_test}
-@@ -276,20 +333,12 @@
- %{_libdir}/libmtmd.so.*
- %{_libdir}/libggml.so.*
- %{_libdir}/libggml-base.so.*
--%{_libdir}/libggml-cpu.so.*
--%if %{with rocm}
--%{_libdir}/libggml-hip.so.*
--%endif
--%if %{with vulkan}
--%{_libdir}/libggml-vulkan.so.*
--%endif
-+%{_libdir}/%{name}/libggml-cpu.so
- %{_bindir}/llama
- %{_bindir}/llama-batched-bench
- %{_bindir}/llama-bench
- %{_bindir}/llama-cli
- %{_bindir}/llama-completion
--%{_bindir}/llama-cvector-generator
--%{_bindir}/llama-export-lora
- %{_bindir}/llama-fit-params
- %{_bindir}/llama-gguf-split
- %{_bindir}/llama-imatrix
-@@ -301,6 +350,21 @@
- %{_bindir}/llama-tokenize
++%if %{with cuda}
++    -DGGML_NATIVE=OFF \
++    -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.5/bin/nvcc \
++    -DCMAKE_CUDA_FLAGS="-Xcompiler -fPIC" \
++%endif
+ %if %{with check}
+     -DGPU_TARGETS=${gpu} \
+ %else
+@@ -266,6 +330,9 @@
  %{_bindir}/llama-tts
+ %if %{with dl_backend}
+ %dir %{_libdir}/ggml
++# CPU backend lives next to the GPU ones; the base package owns it so the CLI
++# tools run without pulling in a GPU backend subpackage.
++%{_libdir}/ggml/libggml-cpu.so*
+ %else
+ %{_bindir}/llama-cvector-generator
+ %{_bindir}/llama-export-lora
+@@ -278,6 +345,24 @@
+ %endif
+ %endif
  
++# The GPU backend modules above ship in their own subpackages (declared before
++# %package devel). Each %files block is named after its package so assignment is
++# unambiguous.
 +%if %{with cuda}
 +%files cuda
-+%{_libdir}/%{name}/libggml-cuda.so
++%{_libdir}/ggml/libggml-cuda.so*
 +%endif
 +
 +%if %{with vulkan}
 +%files vulkan
-+%{_libdir}/%{name}/libggml-vulkan.so
++%{_libdir}/ggml/libggml-vulkan.so*
 +%endif
 +
 +%if %{with rocm}
 +%files hip
-+%{_libdir}/%{name}/libggml-hip.so
++%{_libdir}/ggml/libggml-hip.so*
 +%endif
 +
  %files devel
  %dir %{_libdir}/cmake/llama
  %dir %{_libdir}/cmake/ggml
-@@ -314,13 +378,6 @@
- %{_libdir}/libmtmd.so
- %{_libdir}/libggml.so
- %{_libdir}/libggml-base.so
+@@ -294,17 +379,6 @@
+ %{_libdir}/cmake/llama/*.cmake
+ %{_libdir}/cmake/ggml/*.cmake
+ %{_libdir}/pkgconfig/llama.pc
+-%if %{with dl_backend}
+-%{_libdir}/ggml/libggml-*.so
+-%else
 -%{_libdir}/libggml-cpu.so
 -%if %{with rocm}
 -%{_libdir}/libggml-hip.so
@@ -176,6 +170,7 @@
 -%if %{with vulkan}
 -%{_libdir}/libggml-vulkan.so
 -%endif
- %{_libdir}/cmake/llama/*.cmake
- %{_libdir}/cmake/ggml/*.cmake
- %{_libdir}/pkgconfig/llama.pc
+-%endif
+ 
+ %changelog
+ %autochangelog

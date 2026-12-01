@@ -1,59 +1,33 @@
-# For the extra python package gguf that comes with llama-cpp
-%global pypi_name gguf
-%global pypi_version 0.10.0
-
-# Some optional subpackages
-%bcond_with examples
-%if %{with examples}
-%global build_examples ON
-%else
-%global build_examples OFF
-%endif
-
-%bcond_with test
-%if %{with test}
+# run the test suite at build time
+%bcond_with check
+# build the test binaries only when the test suite runs
+%if %{with check}
 %global build_test ON
 %else
 %global build_test OFF
 %endif
 
-%bcond_with check
-
-Summary:        Port of Facebook's LLaMA model in C/C++
-Name:           llama-cpp
-
-# Licensecheck reports
-#
-# *No copyright* The Unlicense
-# ----------------------------
-# common/base64.hpp
-# common/stb_image.h
-# These are public domain
-#
-# MIT License
-# -----------
-# LICENSE
-# ...
-# This is the main license
-
-License:        MIT AND Apache-2.0 AND LicenseRef-Fedora-Public-Domain
-Version:        b11232
-Release:        %autorelease
-
-URL:            https://github.com/ggerganov/llama.cpp
-Source0:        %{url}/archive/%{version}.tar.gz#/llama.cpp-%{version}.tar.gz
-
-# aarch64 needs a maintainer
-ExclusiveArch:  x86_64 aarch64
+# use dispatch, dl feature to dynamically pick backend
+# On by default: this is what lets the optional GPU backend .so modules live in
+# their own directory (a dedicated ggml backend dir) and be split into separate
+# subpackages.
+%bcond_without dl_backend
+%if %{with dl_backend}
+%global build_dl ON
+%global ggml_backend_dir %{_libdir}/ggml
+%else
+%global build_dl OFF
+%endif
 
 %ifarch x86_64
 %bcond_without rocm
 %else
 %bcond_with rocm
 %endif
-# broken on stx halo b9781
 # Needs a maintainer
 %bcond_without vulkan
+# Primary GPU path on x86_64 (no ROCm there). Kept off by the toolchain gap;
+# enabled with --with cuda or by shipping cuda-toolkit in the build root.
 %bcond_without cuda
 
 %if %{with rocm}
@@ -71,7 +45,7 @@ ExclusiveArch:  x86_64 aarch64
 #  759 |     asm volatile("v_dot2_f32_f16 %0, %1, %2, %0" : "+v"(acc) : "v"(v), "v"(u));
 #
 # need our own gpu list, without gfx1250
-%global rocm_gpu_list "gfx9-generic;gfx942;gfx950;gfx10-1-generic;gfx10-3-generic;gfx1100;gfx1101;gfx1102;gfx1103;gfx1150;gfx1151;gfx1152;gfx1153;gfx1200;gfx1201"
+%global rocm_gpu_list "gfx9-generic;gfx942;gfx950;gfx10-1-generic;gfx10-3-generic;gfx1100;gfx1101;gfx1102;gfx1103;gfx1150;gfx1151;gfx1152;gfx1153;gfx1170;gfx1171;gfx1200;gfx1201"
 
 %if %{with vulkan}
 %global build_vulkan ON
@@ -85,6 +59,34 @@ ExclusiveArch:  x86_64 aarch64
 %global build_cuda OFF
 %endif
 
+Name:           llama-cpp
+Summary:        Port of Facebook's LLaMA model in C/C++
+
+
+# Licensecheck reports
+#
+# *No copyright* The Unlicense
+# ----------------------------
+# common/base64.hpp
+# common/stb_image.h
+# These are public domain
+#
+# MIT License
+# -----------
+# LICENSE
+# ...
+# This is the main license
+
+License:        MIT AND Apache-2.0 AND LicenseRef-Fedora-Public-Domain
+Version:        b12651
+Release:        %autorelease
+
+URL:            https://github.com/ggml-org/llama.cpp
+Source0:        %{url}/archive/%{version}.tar.gz#/llama.cpp-%{version}.tar.gz
+
+# aarch64 needs a maintainer
+ExclusiveArch:  x86_64 aarch64
+
 BuildRequires:  cmake
 BuildRequires:  curl
 BuildRequires:  git
@@ -94,36 +96,33 @@ BuildRequires:  langpacks-en
 # above are packages in .github/workflows/server.yml
 BuildRequires:  libcurl-devel
 BuildRequires:  gcc-c++
-BuildRequires:  openmpi
-%if %{with cuda}
-BuildRequires:  cuda-toolkit
-%endif
 
 %if %{with check}
 BuildRequires:  python3-devel
 BuildRequires:  python3dist(jinja2)
-%endif
-
-%if %{with examples}
-BuildRequires:  python3-devel
-BuildRequires:  python3dist(pip)
-BuildRequires:  python3dist(poetry)
+BuildRequires:  python3dist(numpy)
+BuildRequires:  python3dist(safetensors)
+BuildRequires:  python3dist(torch)
+BuildRequires:  python3dist(transformers)
 %endif
 
 %if %{with rocm}
 BuildRequires:  hipblas-devel
+BuildRequires:  rocblas-devel
 BuildRequires:  rocm-comgr-devel
 BuildRequires:  rocm-hip-devel
-BuildRequires:  rocblas-devel
-BuildRequires:  hipblas-devel
 BuildRequires:  rocm-runtime-devel
 BuildRequires:  rocm-rpm-macros
+BuildRequires:  rocminfo
 %endif
 
 %if %{with vulkan}
 BuildRequires:  glslc
 BuildRequires:  spirv-headers-devel
 BuildRequires:  vulkan-loader-devel
+%endif
+%if %{with cuda}
+BuildRequires:  cuda-toolkit
 %endif
 
 Requires:       curl
@@ -148,23 +147,24 @@ serves as the main playground for developing new features for the
 ggml library.
 
 # Optional GPU backend libraries are split into their own top-level
-# subpackages (see the modularity plan in AGENTS.md). Each one requires the
-# base package at the exact same release so a backend and its CLI tools can
-# never be installed at diverging versions.
+# subpackages (see the modularity plan in AGENTS.md). Each one installs its
+# libggml-*.so module into the dynamically loaded backend directory and requires
+# the base package at the exact same release, so a
+# backend and its CLI tools can never be installed at diverging versions.
 %if %{with cuda}
 %package cuda
 Summary:        CUDA backend for %{name}
 Requires:       %{name}%{?_isa} = %{version}-%{release}
-# CUDA runtime + cuBLAS + driver sonames. The NEEDED ones are also pulled in
-# by the automatic dependency generator, but list them explicitly so the
-# intent is clear and a missing libcuda.so.1 cannot slip through.
+# CUDA runtime + cuBLAS + driver sonames. The ones actually NEEDED are also
+# pulled in by the automatic dependency generator, but listing them here keeps
+# the intent explicit so a missing libcuda.so.1 cannot slip through.
 Requires:       libcublas.so.13()(64bit)
 Requires:       libcudart.so.13()(64bit)
 Requires:       libcuda.so.1()(64bit)
 
 %description cuda
 The CUDA GPU backend for the ggml library used by %{name}.
-Provides the %{name}/libggml-cuda.so module, which the CLI tools
+Provides %{_libdir}/ggml/libggml-cuda.so, which the CLI tools
 load dynamically at runtime.
 %endif
 
@@ -175,7 +175,7 @@ Requires:       %{name}%{?_isa} = %{version}-%{release}
 
 %description vulkan
 The Vulkan GPU backend for the ggml library used by %{name}.
-Provides the %{name}/libggml-vulkan.so module, which the CLI tools
+Provides %{_libdir}/ggml/libggml-vulkan.so, which the CLI tools
 load dynamically at runtime.
 %endif
 
@@ -188,7 +188,7 @@ Requires:       rocblas
 
 %description hip
 The ROCm/HIP GPU backend for the ggml library used by %{name}.
-Provides the %{name}/libggml-hip.so module, which the CLI tools
+Provides %{_libdir}/ggml/libggml-hip.so, which the CLI tools
 load dynamically at runtime.
 %endif
 
@@ -214,35 +214,14 @@ contributions. This project is mainly for educational purposes and
 serves as the main playground for developing new features for the
 ggml library.
 
-%if %{with test}
-%package test
-Summary:        Tests for %{name}
-Requires:       %{name}%{?_isa} = %{version}-%{release}
-
-%description test
-%{summary}
-%endif
-
-%if %{with examples}
-%package examples
-Summary:        Examples for %{name}
-Requires:       %{name}%{?_isa} = %{version}-%{release}
-Requires:       python3dist(numpy)
-Requires:       python3dist(torch)
-Requires:       python3dist(sentencepiece)
-
-%description examples
-%{summary}
-%endif
-
 %prep
 %autosetup -p1 -n llama.cpp-%{version}
 
 # gcc 15 include cstdint
 sed -i '/#include <vector.*/a#include <cstdint>' src/llama-mmap.h
  
-# no android needed
-rm -rf exmples/llma.android
+# prebuilt web ui
+rm -rf ui/apps/chat/dist
 # git cruft
 find . -name '.gitignore' -exec rm -rf {} \;
 
@@ -258,72 +237,73 @@ sed -i -e 's@add_library(${TARGET}@add_library(${TARGET} STATIC @' tools/server/
 
 %build
 
-%if %{with examples}
-cd %{_vpath_srcdir}/gguf-py
-%pyproject_wheel
-cd -
-%endif
-
 %if %{with rocm}
 export HIPCC_COMPILE_FLAGS_APPEND="--offload-compress"
+
+%if %{with check}
+# Building all the gpu's does not make sense
+# Build only the first one
+gpu=`rocm_agent_enumerator | head -n 1`
+%endif
+
 %endif
 
 %cmake \
     -DCMAKE_INSTALL_LIBDIR=%{_lib} \
     -DCMAKE_SKIP_RPATH=ON \
-    -DGGML_BACKEND_DL=ON \
-    -DGGML_BACKEND_DIR=%{_libdir}/%{name} \
-    -DGGML_AVX=ON \
-    -DGGML_AVX_VNNI=OFF \
-    -DGGML_AVX2=ON \
-    -DGGML_AVX512=OFF \
-    -DGGML_AVX512_VBMI=OFF \
-    -DGGML_AVX512_VNNI=OFF \
-    -DGGML_FMA=ON \
-    -DGGML_F16C=ON \
+    -DGGML_AMX_TILE=%{build_dl} \
+    -DGGML_AMX_INT8=%{build_dl} \
+    -DGGML_AMX_BF16=%{build_dl} \
+    -DGGML_AVX=%{build_dl} \
+    -DGGML_AVX_VNNI=%{build_dl} \
+    -DGGML_AVX2=%{build_dl} \
+    -DGGML_AVX512=%{build_dl} \
+    -DGGML_AVX512_BF16=%{build_dl} \
+    -DGGML_AVX512_VBMI=%{build_dl} \
+    -DGGML_AVX512_VNNI=%{build_dl} \
+    -DGGML_BACKEND_DIR=%{?ggml_backend_dir} \
+    -DGGML_BACKEND_DL=%{build_dl} \
+    -DGGML_CPU_ALL_VARIANTS=%{build_dl} \
+    -DGGML_BMI2=%{build_dl} \
+    -DGGML_F16C=%{build_dl} \
+    -DGGML_FMA=%{build_dl} \
     -DGGML_HIP=%{build_hip} \
+    -DGGML_OPENMP=OFF \
     -DGGML_VULKAN=%{build_vulkan} \
-    -DGPU_TARGETS=%{rocm_gpu_list} \
     -DGGML_CUDA=%{build_cuda} \
-    %{?with_cuda:-DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.5/bin/nvcc -DCMAKE_CUDA_FLAGS="-Xcompiler -fPIC" -DGGML_NATIVE=OFF} \
-    -DLLAMA_BUILD_EXAMPLES=%{build_examples} \
+%if %{with cuda}
+    -DGGML_NATIVE=OFF \
+    -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.5/bin/nvcc \
+    -DCMAKE_CUDA_FLAGS="-Xcompiler -fPIC" \
+%endif
+%if %{with check}
+    -DGPU_TARGETS=${gpu} \
+%else
+    -DGPU_TARGETS=%{rocm_gpu_list} \
+%endif
+    -DLLAMA_BUILD_EXAMPLES=OFF \
     -DLLAMA_BUILD_IS_DEV=OFF \
-    -DLLAMA_BUILD_TESTS=%{build_test}
+    -DLLAMA_BUILD_TESTS=%{build_test} \
+    -DLLAMA_BUILD_UI=OFF \
+    -DLLAMA_CONNECT=OFF \
+    -DLLAMA_USE_PREBUILT_UI=OFF
 
 %cmake_build
 
 %install
-%if %{with examples}
-cd %{_vpath_srcdir}/gguf-py
-%pyproject_install
-cd -
-%endif
-
 %cmake_install
 
 rm -rf %{buildroot}%{_libdir}/libggml_shared.*
 
-%if %{with examples}
-mkdir -p %{buildroot}%{_datarootdir}/%{name}
-cp -r %{_vpath_srcdir}/examples %{buildroot}%{_datarootdir}/%{name}/
-cp -r %{_vpath_srcdir}/models %{buildroot}%{_datarootdir}/%{name}/
-cp -r %{_vpath_srcdir}/README.md %{buildroot}%{_datarootdir}/%{name}/
-rm -rf %{buildroot}%{_datarootdir}/%{name}/examples/llama.android
-%endif
-
 # Static libraries are used in build, do not package them
 rm -rf %{buildroot}%{_libdir}/lib*.a
 
-%if %{with test}
+# check is transitory: the test binaries are for ctest only
+rm -rf %{buildroot}%{_bindir}/test-*
+
 %if %{with check}
 %check
-# cpu results
-#   16 - test-tokenizers-ggml-vocabs (Failed)              main
-# rocm 10.0 gfx1100 results
-#   16 - test-tokenizers-ggml-vocabs (Failed)              main
-export LD_LIBRARY_PATH=$PWD/%{_vpath_builddir}/bin
 %ctest
-%endif
 %endif
 
 %files
@@ -333,7 +313,6 @@ export LD_LIBRARY_PATH=$PWD/%{_vpath_builddir}/bin
 %{_libdir}/libmtmd.so.*
 %{_libdir}/libggml.so.*
 %{_libdir}/libggml-base.so.*
-%{_libdir}/%{name}/libggml-cpu.so
 %{_bindir}/llama
 %{_bindir}/llama-batched-bench
 %{_bindir}/llama-bench
@@ -349,20 +328,39 @@ export LD_LIBRARY_PATH=$PWD/%{_vpath_builddir}/bin
 %{_bindir}/llama-server
 %{_bindir}/llama-tokenize
 %{_bindir}/llama-tts
+%if %{with dl_backend}
+%dir %{_libdir}/ggml
+# CPU backend lives next to the GPU ones; the base package owns it so the CLI
+# tools run without pulling in a GPU backend subpackage.
+%{_libdir}/ggml/libggml-cpu.so*
+%else
+%{_bindir}/llama-cvector-generator
+%{_bindir}/llama-export-lora
+%{_libdir}/libggml-cpu.so.*
+%if %{with rocm}
+%{_libdir}/libggml-hip.so.*
+%endif
+%if %{with vulkan}
+%{_libdir}/libggml-vulkan.so.*
+%endif
+%endif
 
+# The GPU backend modules above ship in their own subpackages (declared before
+# %package devel). Each %files block is named after its package so assignment is
+# unambiguous.
 %if %{with cuda}
 %files cuda
-%{_libdir}/%{name}/libggml-cuda.so
+%{_libdir}/ggml/libggml-cuda.so*
 %endif
 
 %if %{with vulkan}
 %files vulkan
-%{_libdir}/%{name}/libggml-vulkan.so
+%{_libdir}/ggml/libggml-vulkan.so*
 %endif
 
 %if %{with rocm}
 %files hip
-%{_libdir}/%{name}/libggml-hip.so
+%{_libdir}/ggml/libggml-hip.so*
 %endif
 
 %files devel
@@ -381,23 +379,6 @@ export LD_LIBRARY_PATH=$PWD/%{_vpath_builddir}/bin
 %{_libdir}/cmake/llama/*.cmake
 %{_libdir}/cmake/ggml/*.cmake
 %{_libdir}/pkgconfig/llama.pc
-
-%if %{with test}
-%files test
-%{_bindir}/test-*
-%endif
-
-%if %{with examples}
-%files examples
-%{_bindir}/convert_hf_to_gguf.py
-%{_bindir}/gguf-*
-%{_bindir}/llama-*
-%{_datarootdir}/%{name}/
-%{_libdir}/libllava_shared.so
-%{python3_sitelib}/%{pypi_name}
-%{python3_sitelib}/%{pypi_name}*.dist-info
-%{python3_sitelib}/scripts
-%endif
 
 %changelog
 %autochangelog

@@ -1,9 +1,9 @@
 --- a/.gitignore
 +++ b/.gitignore
-@@ -13,3 +13,7 @@
- /llama.cpp-b10353.tar.gz
+@@ -14,3 +14,7 @@
  /llama.cpp-b10630.tar.gz
  /llama.cpp-b11232.tar.gz
+ /llama.cpp-b12651.tar.gz
 +
 +# fedpkg build artifacts
 +*.src.rpm
