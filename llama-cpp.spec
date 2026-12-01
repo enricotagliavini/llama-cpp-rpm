@@ -341,7 +341,7 @@ rm -rf %{buildroot}%{_bindir}/test-*
 %dir %{_libdir}/ggml
 # CPU backend lives next to the GPU ones; the base package owns it so the CLI
 # tools run without pulling in a GPU backend subpackage.
-%{_libdir}/ggml/libggml-cpu.so*
+%{_libdir}/ggml/libggml-cpu-*.so
 %else
 %{_bindir}/llama-cvector-generator
 %{_bindir}/llama-export-lora
