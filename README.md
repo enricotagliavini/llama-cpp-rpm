@@ -15,6 +15,12 @@ Two things drive these changes:
 
 For build details see [`llama-cpp.spec`](./llama-cpp.spec). This page focuses on how to keep the fork in sync with upstream.
 
+## Pre-built RPMs
+
+Pre-built RPMs from the package are available at some point in time (not every Fedora release): <https://enricotagliavini.github.io/repositories/ai-custom-infra/>.
+
+If you don't need a specific version or want to build locally, follow the change carry-over workflow below.
+
 ## Split packages for each ggml backend
 
 | Package | Backend | Library |
