@@ -38,9 +38,12 @@
 
 %if %{with rocm}
 %global build_hip ON
-%global toolchain rocm
+# the ROCm toolchain breaks compilation of the CPU components, especially on the
+# AVX-512 builds: clang gets stuck and never finishes. Disabled until Fedora 46,
+# where it should be fixed.
+#%%global toolchain rocm
 # hipcc does not support some clang flags
-%global build_cxxflags %(echo %{optflags} | sed -e 's/-fstack-protector-strong/-Xarch_host -fstack-protector-strong/' -e 's/-fcf-protection/-Xarch_host -fcf-protection/' -e 's/-mtls-dialect=gnu2//')
+#%%global build_cxxflags %%(echo %%{optflags} | sed -e 's/-fstack-protector-strong/-Xarch_host -fstack-protector-strong/' -e 's/-fcf-protection/-Xarch_host -fcf-protection/' -e 's/-mtls-dialect=gnu2//')
 %else
 %global build_hip OFF
 %global toolchain gcc
@@ -248,6 +251,14 @@ sed -i -e 's@add_library(${TARGET}@add_library(${TARGET} STATIC @' tools/server/
 
 %if %{with rocm}
 export HIPCC_COMPILE_FLAGS_APPEND="--offload-compress"
+# Because the ROCm toolchain is broken, we drive hipcc only for the ROCm files
+# (as upstream recommends) and let the normal compiler build the CPU components.
+# We can reconsider this in Fedora 46, where it should be fixed.
+hip_cflags="${HIPCC_COMPILE_FLAGS_APPEND} $(rpm --define 'toolchain rocm' --eval '%%{build_cxxflags}' | sed -e 's/-fstack-protector-strong/-Xarch_host -fstack-protector-strong/' -e 's/-fcf-protection/-Xarch_host -fcf-protection/' -e 's/-mtls-dialect=gnu2//')"
+hip_ldflags="$(rpm --define 'toolchain rocm' --eval '%%{build_ldflags}')"
+export HIPCXX="$(hipconfig -l)/clang"
+export HIP_PATH="$(hipconfig -R)"
+export ROCM_PATH="%{_prefix}"
 
 %if %{with check}
 # Building all the gpu's does not make sense
@@ -277,6 +288,11 @@ gpu=`rocm_agent_enumerator | head -n 1`
     -DGGML_F16C=%{build_dl} \
     -DGGML_FMA=%{build_dl} \
     -DGGML_HIP=%{build_hip} \
+%if %{with rocm}
+    -DCMAKE_HIP_FLAGS="${hip_cflags}" \
+    -DCMAKE_SHARED_LINKER_FLAGS_HIP="${hip_ldflags}" \
+    -DCMAKE_EXE_LINKER_FLAGS_HIP="${hip_ldflags}" \
+%endif
     -DGGML_OPENMP=OFF \
     -DGGML_VULKAN=%{build_vulkan} \
     -DGGML_CUDA=%{build_cuda} \
