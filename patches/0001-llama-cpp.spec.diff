@@ -66,6 +66,15 @@
  Name:           llama-cpp
  Summary:        Port of Facebook's LLaMA model in C/C++
  
+@@ -66,7 +90,7 @@
+ # This is the main license
+ 
+ License:        MIT AND Apache-2.0 AND LicenseRef-Fedora-Public-Domain
+-Version:        b12651
++Version:        b13171
+ Release:        %autorelease
+ 
+ URL:            https://github.com/ggml-org/llama.cpp
 @@ -102,9 +126,6 @@
  BuildRequires:  rocm-runtime-devel
  BuildRequires:  rocm-rpm-macros
