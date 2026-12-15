@@ -57,7 +57,8 @@
 # gfx1170 and gfx1171 (RDNA4) are not a valid HIP build target on Fedora 44 with
 # ROCm 7.1 (no matching hardware/driver support), so keeping them makes the AMD
 # codegen fail. Revisit on Fedora 45 / Fedora 46 where they should build for sure.
-%global rocm_gpu_list "gfx9-generic;gfx942;gfx950;gfx10-1-generic;gfx1100;gfx1101;gfx1102;gfx1103;gfx1150;gfx1151;gfx1152;gfx1153;gfx1200;gfx1201"
+# also dropping gfx9-generic because llama.cpp throws a build error in recent release
+%global rocm_gpu_list "gfx942;gfx950;gfx10-1-generic;gfx1100;gfx1101;gfx1102;gfx1103;gfx1150;gfx1151;gfx1152;gfx1153;gfx1200;gfx1201"
 
 %if %{with vulkan}
 %global build_vulkan ON
