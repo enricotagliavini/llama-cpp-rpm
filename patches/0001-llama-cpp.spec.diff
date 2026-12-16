@@ -72,7 +72,7 @@
  
  License:        MIT AND Apache-2.0 AND LicenseRef-Fedora-Public-Domain
 -Version:        b12651
-+Version:        b13171
++Version:        b13373
  Release:        %autorelease
  
  URL:            https://github.com/ggml-org/llama.cpp

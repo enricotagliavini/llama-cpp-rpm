@@ -91,7 +91,7 @@ Summary:        Port of Facebook's LLaMA model in C/C++
 # This is the main license
 
 License:        MIT AND Apache-2.0 AND LicenseRef-Fedora-Public-Domain
-Version:        b13171
+Version:        b13373
 Release:        %autorelease
 
 URL:            https://github.com/ggml-org/llama.cpp
