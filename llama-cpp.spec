@@ -97,6 +97,20 @@ Release:        %autorelease
 URL:            https://github.com/ggml-org/llama.cpp
 Source0:        %{url}/archive/%{version}.tar.gz#/llama.cpp-%{version}.tar.gz
 
+# The Vulkan backend compiles the shaderc compiler (shaderc + glslang +
+# SPIRV-Tools + SPIRV-Headers) from source through an internal CMake
+# FetchContent step in ggml/src/ggml-vulkan/cmake/shaderc, which downloads those
+# four tarballs at build time. fedpkg forbids network access in the build (and it
+# is bad practice), so bundle the exact pinned sources here and lay them out as a
+# Shaderc checkout with its third_party deps in %%prep, then point the build at it
+# via -DGGML_VULKAN_SHADERC_SOURCE_DIR. The four commits match sources.json in the
+# ggml source (the ggml build has no find_package path for these, so system
+# packages cannot be used).
+Source1:        https://codeload.github.com/google/shaderc/tar.gz/b64fd42c4a2a9d501c47aca5d3571f7673a5e9cc#/shaderc-b64fd42.tar.gz
+Source2:        https://codeload.github.com/KhronosGroup/glslang/tar.gz/e1b562a8bed273a02f30b59b66a5d499793cede5#/glslang-e1b562a.tar.gz
+Source3:        https://codeload.github.com/KhronosGroup/SPIRV-Tools/tar.gz/ef96ed763b43b59b33b31b362f09a02b729fa1c9#/spirv-tools-ef96ed7.tar.gz
+Source4:        https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/04fd3caa1e8267e4d95c806cad901181728e1006#/spirv-headers-04fd3ca.tar.gz
+
 # aarch64 needs a maintainer
 ExclusiveArch:  x86_64 aarch64
 
@@ -230,6 +244,26 @@ ggml library.
 %prep
 %autosetup -p1 -n llama.cpp-%{version}
 
+# Bundle the shaderc compiler sources (Sources 1-4) as a local Shaderc checkout
+# with its third_party deps, so the Vulkan backend's vk-shaderc ExternalProject
+# builds shaderc from these local sources instead of the FetchContent download
+# that fedpkg forbids. GGML_VULKAN_SHADERC_SOURCE_DIR (set in %%build) makes the
+# build read them from here. Only needed for the Vulkan backend.
+%if %{with vulkan}
+mkdir -p thirdparty/shaderc-deps
+# shaderc root
+tar xzf %{SOURCE1} --strip-components=1 -C thirdparty/shaderc-deps
+# The build checks for third_party/shaderc (the shaderc checkout itself); point
+# it at the root with a relative symlink, as a synced checkout would.
+ln -s .. thirdparty/shaderc-deps/third_party/shaderc
+mkdir -p thirdparty/shaderc-deps/third_party/glslang
+tar xzf %{SOURCE2} --strip-components=1 -C thirdparty/shaderc-deps/third_party/glslang
+mkdir -p thirdparty/shaderc-deps/third_party/spirv-tools
+tar xzf %{SOURCE3} --strip-components=1 -C thirdparty/shaderc-deps/third_party/spirv-tools
+mkdir -p thirdparty/shaderc-deps/third_party/spirv-headers
+tar xzf %{SOURCE4} --strip-components=1 -C thirdparty/shaderc-deps/third_party/spirv-headers
+%endif
+
 # gcc 15 include cstdint
 sed -i '/#include <vector.*/a#include <cstdint>' src/llama-mmap.h
  
@@ -296,6 +330,9 @@ gpu=`rocm_agent_enumerator | head -n 1`
 %endif
     -DGGML_OPENMP=OFF \
     -DGGML_VULKAN=%{build_vulkan} \
+%if %{with vulkan}
+    -DGGML_VULKAN_SHADERC_SOURCE_DIR="$(pwd)/thirdparty/shaderc-deps" \
+%endif
     -DGGML_CUDA=%{build_cuda} \
 %if %{with cuda}
     -DGGML_NATIVE=OFF \
