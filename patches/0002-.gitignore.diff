@@ -1,10 +1,11 @@
 --- a/.gitignore
 +++ b/.gitignore
-@@ -14,3 +14,7 @@
- /llama.cpp-b10630.tar.gz
- /llama.cpp-b11232.tar.gz
- /llama.cpp-b12651.tar.gz
+@@ -1 +1,8 @@
+ /llama.cpp-*.tar.gz
 +
 +# fedpkg build artifacts
 +*.src.rpm
 +/results_llama-cpp-rpm/
++
++# re-materialized from upstream by tools/sync.sh; intentionally not tracked
++/sources

@@ -1,20 +1,8 @@
-/llama.cpp-b2879.tar.gz
-/llama.cpp-b3667.tar.gz
-/llama.cpp-b3837.tar.gz
-/llama.cpp-b4094.tar.gz
-/llama.cpp-b4580.tar.gz
-/llama.cpp-b5904.tar.gz
-/llama.cpp-b6153.tar.gz
-/llama.cpp-b8064.tar.gz
-/llama.cpp-b9601.tar.gz
-/llama.cpp-b9672.tar.gz
-/llama.cpp-b9781.tar.gz
-/llama.cpp-b9840.tar.gz
-/llama.cpp-b10353.tar.gz
-/llama.cpp-b10630.tar.gz
-/llama.cpp-b11232.tar.gz
-/llama.cpp-b12651.tar.gz
+/llama.cpp-*.tar.gz
 
 # fedpkg build artifacts
 *.src.rpm
 /results_llama-cpp-rpm/
+
+# re-materialized from upstream by tools/sync.sh; intentionally not tracked
+/sources

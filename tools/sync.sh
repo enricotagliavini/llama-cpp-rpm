@@ -45,10 +45,16 @@ REPORT_FILE="tools/.sync-failure.json"     # structured failure report location
 # Explicit list of the dist-git files materialized from upstream and committed.
 # materialize_root() itself uses `git ls-files`, so it always reflects whatever
 # upstream tracks; this list is only used for the commit stage so stray files
-# are never included by accident.
+# are never included by accident. Keep it in sync with upstream's tracked files:
+# when upstream adds/removes/renames a file, update this list too (a file left
+# out stays untracked in the root and makes `fedpkg build` fail its dirty-check).
+# `sources` is deliberately NOT in this list: this repo does not track it
+# (removed as unused); sync.sh still materializes it from upstream on every run,
+# and .gitignore keeps it out of the tree.
 DISTGIT_FILES=(
     ".fmf/version" ".gitignore" "README.md" "llama-cpp.spec"
-    "plans/full.fmf" "sources"
+    "hip-gfx9-generic.patch" "vulkan-system-shaderc.patch"
+    "plans/full.fmf"
 )
 
 # NEW_POINTER records where the submodule advanced to. It is consumed by both
