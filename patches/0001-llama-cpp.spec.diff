@@ -139,14 +139,18 @@
  %package devel
  Summary:        Port of Facebook's LLaMA model in C/C++
  Requires:       %{name}%{?_isa} = %{version}-%{release}
-@@ -192,6 +262,14 @@
+@@ -192,6 +262,18 @@
  
  %if %{with rocm}
  export HIPCC_COMPILE_FLAGS_APPEND="--offload-compress"
 +# Because the ROCm toolchain is broken, we drive hipcc only for the ROCm files
 +# (as upstream recommends) and let the normal compiler build the CPU components.
 +# We can reconsider this in Fedora 46, where it should be fixed.
-+hip_cflags="${HIPCC_COMPILE_FLAGS_APPEND} $(rpm --define 'toolchain rocm' --eval '%%{build_cxxflags}' | sed -e 's/-fstack-protector-strong/-Xarch_host -fstack-protector-strong/' -e 's/-fcf-protection/-Xarch_host -fcf-protection/' -e 's/-mtls-dialect=gnu2//')"
++# The -Xarch_device flags tune the GPU (device) codegen to -O3 with no debug
++# info; they are HIP-only and must NOT go into the global CMAKE_CXX_FLAGS_*,
++# which the CPU files compile with g++ (g++ rejects -Xarch_device).
++hip_device_flags="-Xarch_device -O3 -Xarch_device -g0"
++hip_cflags="${HIPCC_COMPILE_FLAGS_APPEND} ${hip_device_flags} $(rpm --define 'toolchain rocm' --eval '%%{build_cxxflags}' | sed -e 's/-fstack-protector-strong/-Xarch_host -fstack-protector-strong/' -e 's/-fcf-protection/-Xarch_host -fcf-protection/' -e 's/-mtls-dialect=gnu2//')"
 +hip_ldflags="$(rpm --define 'toolchain rocm' --eval '%%{build_ldflags}')"
 +export HIPCXX="$(hipconfig -l)/clang"
 +export HIP_PATH="$(hipconfig -R)"
@@ -154,6 +158,17 @@
  
  %if %{with check}
  # Building all the gpu's does not make sense
+@@ -203,10 +285,6 @@
+ 
+ %cmake \
+     -DCMAKE_BUILD_TYPE=%{build_type} \
+-%if %{with rocm}
+-    -DCMAKE_CXX_FLAGS_DEBUG="-O0 -g -Xarch_device -O3 -Xarch_device -g0" \
+-    -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -g -DNDEBUG -Xarch_device -O3 -Xarch_device -g0" \
+-%endif
+     -DCMAKE_INSTALL_LIBDIR=%{_lib} \
+     -DCMAKE_SKIP_RPATH=ON \
+     -DGGML_AMX_TILE=%{build_dl} \
 @@ -226,9 +304,20 @@
      -DGGML_F16C=%{build_dl} \
      -DGGML_FMA=%{build_dl} \
