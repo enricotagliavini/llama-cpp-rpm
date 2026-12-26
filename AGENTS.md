@@ -48,10 +48,11 @@ Fedora.
 - `llama-cpp.spec` — the package spec. Currently a **single package** that
   bundles the CPU code plus all optional backends, gated with `%if` /
   `%bcond_with`. This is the starting point for the modularity refactor.
-- `sources` — a file holding the **SHA512 checksum** of the Fedora source
-  tarball (whose name matches the pinned submodule version). The spec's
-  `Source0` fetches the tarball from Fedora at build time; this file records the
-  expected digest.
+- `sources` — **not tracked in this repo** (removed as unused). Upstream Fedora
+  still tracks it (the SHA512 of the source tarball), so `sync.sh` re-materializes
+  it into the root on every run; `.gitignore` keeps it out of the tree and
+  `sync.sh`'s `DISTGIT_FILES` deliberately omits it. The spec's `Source0` fetches
+  the tarball from the upstream URL at build time.
 - `.fmf/` — fmf (Fedora Metadata) files: currently just `version`.
 - `plans/` — tmt plans (e.g. `plans/full.fmf`, which runs the Fedora test
   suite). The **build/test automation** is separate from the
@@ -239,6 +240,8 @@ passes and they don't muddy the canonical `patches/`.
   <base>..<branch>`.
 - Do not push to the Fedora source (the `fedora-src/` submodule); push only to
   `origin`.
-- Bumping the Fedora version means updating `Version:` and the digest in
-  `sources` (and re-fetching the tarball at build time).
+- Bumping the Fedora version means running `./tools/sync.sh`, which advances the
+  submodule (and with it the spec's `Version:`) to the latest rawhide commit.
+  The `sources` digest file is no longer tracked here (see layout above), so
+  there is no digest to update by hand.
 - See `AGENTS.md` here first for repo context; the spec itself for build details.
