@@ -30,8 +30,13 @@ work. Two concrete local goals:
 1. **Modularity** — package the optional GPU backend libraries (`libggml-hip`,
    `libggml-vulkan`, `libggml-cuda`) as **separate top-level RPM packages**
    instead of bundling all backends into a single `llama-cpp` package.
-2. **CUDA support** — add the CUDA GPU backend. (Partially present today; still
-   being made modular.)
+   *Status: upstream Fedora adopted the split (meta + `-base` + `-rocm` +
+   `-vulkan`, dl backend on by default); our fork adds `-cuda` and keeps the
+   backends optional — the meta package requires only `-base`, unlike
+   upstream's forced Requires on every backend.*
+2. **CUDA support** — add the CUDA GPU backend. *Status: spec support is in
+   place (`%bcond cuda`, off by default — `cuda-toolkit` is not in Fedora 45
+   yet); it builds once the toolkit is available.*
 
 Fedora changes should be pulled in and our local changes re-applied without
 friction — our diffs should stay isolated and reviewable against current
@@ -45,9 +50,10 @@ Fedora.
 - `patches/` — our own patch files. **The canonical, reproducible record of
   "our changes";** the root working tree is derived from `fedora-src/` +
   `patches/`.
-- `llama-cpp.spec` — the package spec. Currently a **single package** that
-  bundles the CPU code plus all optional backends, gated with `%if` /
-  `%bcond_with`. This is the starting point for the modularity refactor.
+- `llama-cpp.spec` — the package spec. Upstream Fedora now ships the **split
+  layout** (meta `llama-cpp` + `-base` + `-rocm` + `-vulkan` + `-devel`, dl
+  backend on by default); our patch adds the `-cuda` subpackage and makes the
+  backends optional (see "Build backends" below).
 - `sources` — **not tracked in this repo** (removed as unused). Upstream Fedora
   still tracks it (the SHA512 of the source tarball), so `sync.sh` re-materializes
   it into the root on every run; `.gitignore` keeps it out of the tree and
@@ -69,34 +75,60 @@ The Fedora source is **not** a remote — it is the pristine `fedora-src/` submo
 
 - **The submodule pointer is a commit.** `./tools/sync.sh` advances it; commit the pointer change together with any regenerated patches — do not leave it uncommitted (fedpkg's dirty-check would fail; see "fedpkg / git interaction").
 
-## Build backends (current, single-package state)
+## Build backends (split-package state)
 
-All backends are folded into one package, switched on/off via spec macros:
+Upstream Fedora reworked the packaging (Dec 2026, "Rework packaging:
+subpackages, HIP flags, RCCL"): `llama-cpp` is now a meta package over
+`-base` (CPU runtime + CLI tools) plus one subpackage per GPU backend, and
+the dl/dispatch backend (`GGML_BACKEND_DL`, backend modules in
+`%{_libdir}/llama.cpp`) is **on by default** — the split only works with it,
+because the backend `.so` modules then live in their own directory instead of
+being linked into the binaries.
 
-- **ROCm / HIP** — `%bcond_with rocm`, enabled only on non-x86_64 (AMD GPUs);
-  sets `GGML_HIP`, a restricted `rocm_gpu_list` (excludes `gfx1250`).
-- **Vulkan** — `%bcond_without vulkan` (OFF by default; enable with `--with
-  vulkan`); sets `GGML_VULKAN`.
-- **CUDA** — `%bcond_without cuda` (OFF by default; enable with `--with cuda`);
-  sets `GGML_CUDA`, `cuda-toolkit` BuildRequires,
-  `CMAKE_CUDA_COMPILER=/usr/local/cuda-13.5/bin/nvcc`.
+Build options use the new `%bcond <name> <default>` form, consolidated at the
+top of the spec:
 
-These `%if` gates and the `%files` backend sections are the reference points for
-the modularity refactor.
+- **dl_backend** — `%bcond dl_backend 1` (ON by default; upstream). Our
+  modularity depends on it.
+- **ROCm / HIP** — `%bcond rocm 1` on x86_64, `0` elsewhere (upstream's arch
+  gate); sets `GGML_HIP` + `GGML_HIP_RCCL` (RCCL multi-GPU), a restricted
+  `rocm_gpu_list`, and the `llama-cpp-rocm` subpackage. HIP flags go through
+  `CMAKE_HIP_FLAGS*` (upstream's approach — our old `toolchain rocm`
+  workaround is obsolete and was dropped in this carry-over).
+- **Vulkan** — `%bcond vulkan 1` (ON by default); `llama-cpp-vulkan`.
+- **CUDA** — `%bcond cuda 0` (**our addition**, OFF by default: no
+  `cuda-toolkit` in Fedora 45 yet); enable with `--with cuda`. Sets
+  `GGML_CUDA`, `cuda-toolkit` BuildRequires,
+  `CMAKE_CUDA_COMPILER=/usr/local/cuda-13.5/bin/nvcc`; `llama-cpp-cuda`.
 
-## Modularity plan (decision: separate top-level packages)
+**GPU list invariant:** `rocm_gpu_list` must always include **gfx1101 and
+gfx1103** — the maintainer's own GPUs. When carrying over upstream changes to
+this list, keep them (the spec comment says the same). The rest of our list
+differs from upstream's: `gfx1250` excluded (upstream), `gfx1170`/`gfx1171`
+(RDNA4 — invalid on Fedora 44 / ROCm 7.1) and `gfx10-3-generic` (RDNA2)
+dropped.
 
-Target architecture — each backend becomes its own top-level RPM. The base
-package installs the CPU-only artifacts; backend packages depend on the base.
+**GGML_NATIVE=OFF** is set unconditionally (our patch): `GGML_NATIVE` is
+incompatible with `GGML_BACKEND_DL` (CMake FATAL_ERROR) and only defaults to
+OFF in Koji, which sets `SOURCE_DATE_EPOCH`; a local `rpmbuild` does not.
+Per-ISA CPU variants come from `GGML_CPU_ALL_VARIANTS` (dl mode) anyway.
+
+## Modularity (implemented upstream + our additions)
+
+Upstream Fedora now ships the split; our fork keeps it and adds CUDA:
 
 | Package | Contents |
 | --- | --- |
-| `llama-cpp` | Base: CPU library (`libggml`/`libggml-base`/`libggml-cpu`), `libllama*`, CLI tools. |
-| `llama-cpp-hip` | ROCm/HIP backend (`libggml-hip`) + its BuildRequires + runtime deps. |
-| `llama-cpp-vulkan` | Vulkan backend (`libggml-vulkan`) + deps. |
-| `llama-cpp-cuda` | CUDA backend (`libggml-cuda`) + deps. |
+| `llama-cpp` | Meta: license + docs; requires only `-base` (**our deviation** — upstream force-requires every backend, which would drag all GPU backends into every install). |
+| `llama-cpp-base` | CPU runtime (`libggml*`, `libllama*`, `libmtmd*`), CLI tools, and the dl backend dir `%{_libdir}/llama.cpp` with the CPU variant modules. |
+| `llama-cpp-rocm` | ROCm/HIP backend module `libggml-hip.so` + runtime deps (hipblas, rccl, rocblas). |
+| `llama-cpp-vulkan` | Vulkan backend module `libggml-vulkan.so`. |
+| `llama-cpp-cuda` | CUDA backend module `libggml-cuda.so` + soname Requires (ours). |
+| `llama-cpp-devel` | Headers, cmake files, pkgconfig; requires the meta package. |
 
-Each backend package requires the base package so its library is usable.
+Backend modules are unversioned MODULE `.so` files in `%{_libdir}/llama.cpp`
+(dl mode), loaded dynamically by the CLI tools — so a missing backend never
+breaks the base install.
 
 ## Change-carry-over workflow (chosen: patch-based / layered repo)
 
@@ -106,6 +138,7 @@ Each backend package requires the base package so its library is usable.
   - Stale patch: it **stops without committing** and writes `tools/.sync-failure.json`. Go to "Regenerate a stale patch".
 - **Regenerate a stale patch:**
   1. Edit the working tree to the new intent (at this point `fedora-src` is already at the new commit and the stale patch was **not** applied, so your edits sit on pristine upstream + the surviving earlier patches).
+     **Caveat:** `sync.sh` applies patches in sorted order and stops at the first failure — if the stale patch is the *first* one (e.g. `0001`), the later surviving patches were never applied to the working tree. Apply them by hand first (`git apply patches/0002-*.diff patches/0003-*.diff`) before editing/regenerating, or `regen-patch.sh` diffs against a baseline that includes them and emits inverted/wrong patches for those files.
   2. `./tools/regen-patch.sh patches/0001-llama-cpp.spec.diff` (rewrites that patch in place; `--to /tmp/p` stages the result elsewhere for inspection).
   3. `./tools/sync.sh` — confirm the regenerated patch(es) apply cleanly, then commit + push.
 - **Always commit the submodule pointer + regenerated patches together**, and push manually (`sync.sh` never pushes). See "fedpkg / git interaction".
@@ -219,8 +252,8 @@ For finer-grained validation without a full compile:
   `rpmbuild -bp --with check`, `rpmbuild -bp --with cuda`. A missing or
   unexpected dependency proves the gate mis-evaluates.
 - **Arch gating** — `rpmbuild -bp --target aarch64` exercises the `%ifarch x86_64`
-  ROCm gate (ROCm flips ON off-x86_64) and `ExclusiveArch`; catches arch-gating
-  bugs that x86_64 builds hide.
+  ROCm gate (ROCm is ON on x86_64, OFF elsewhere) and `ExclusiveArch`; catches
+  arch-gating bugs that x86_64 builds hide.
 - **Dependency inspection** — after `fedpkg srpm`, `rpm -qpR <srpm>` lists the
   SRPM's resolved Requires/BuildRequires in seconds (and `rpm -qpi <srpm>`
   checks emitted metadata).
@@ -241,6 +274,12 @@ when you only need to validate a spec or patch change.
 
 A full compile is only justified when you need to exercise `%cmake` / `%files`
 gating or actually run the tests.
+
+**Local testing without Koji:** `fedpkg srpm` + `rpmbuild --rebuild` in a
+throwaway root works well (e.g. in the openterminal sandbox, which has root
+and can install the BuildRequires); `fedpkg mockbuild` may be problematic
+there. With `GGML_NATIVE=OFF` set unconditionally, a local build no longer
+needs `SOURCE_DATE_EPOCH` (Koji sets it; plain rpmbuild does not).
 
 ### Work-tree helpers
 
