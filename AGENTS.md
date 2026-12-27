@@ -109,6 +109,28 @@ Each backend package requires the base package so its library is usable.
   2. `./tools/regen-patch.sh patches/0001-llama-cpp.spec.diff` (rewrites that patch in place; `--to /tmp/p` stages the result elsewhere for inspection).
   3. `./tools/sync.sh` — confirm the regenerated patch(es) apply cleanly, then commit + push.
 - **Always commit the submodule pointer + regenerated patches together**, and push manually (`sync.sh` never pushes). See "fedpkg / git interaction".
+- **After every sync/carry-over, review the resulting patches** (see "Review patches after a carry-over" below) before committing.
+
+### Review patches after a carry-over
+`sync.sh` only proves the patches still *apply* — it does not judge whether they
+are still *needed* or *minimal*. After updating and carrying over upstream
+changes, always review and check the applied patches:
+
+- **Minimize patch content:** re-read each patch against the new upstream and
+  strip anything no longer required — hunks upstream now does natively,
+  workarounds for bugs fixed upstream, or leftovers from older Fedora versions.
+  If a patch's intent is fully covered by upstream, drop it.
+- **Stay faithful to upstream's process and methods:** prefer upstream's own
+  mechanisms (spec macros, `%bcond`/`%if` gates, CMake options, packaging
+  conventions) over local reinventions; if upstream changed how something is
+  done, adapt our patches to the new upstream way instead of keeping the old
+  approach working through a parallel local path.
+- **Check, don't assume:** after trimming, re-run `./tools/sync.sh` (or at
+  least the quick sanity checks, e.g. `fedpkg srpm`) to confirm the reduced
+  patch set still applies and builds.
+
+Objective: keep `patches/` as small and upstream-aligned as possible, so every
+carry-over is frictionless and our local changes stay isolated and reviewable.
 
 ### Mental model — why it's laid out this way
 **Layered repo:** `fedora-src/` is a **pristine Fedora source git submodule** (never edited directly). `patches/` is the **canonical, reproducible record of "our changes."** The root working tree = *copies* of `fedora-src/`'s tracked files + `patches/` applied on top — and that is what we commit. `patches/` is the source of truth; the committed tree is derived from it.
