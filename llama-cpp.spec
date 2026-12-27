@@ -1,5 +1,17 @@
+%bcond check 0
+%bcond debug 0
+%bcond dl_backend 1
+%bcond vulkan 1
+%ifarch x86_64
+%bcond rocm 1
+%else
+%bcond rocm 0
+%endif
+# CUDA backend: off by default — cuda-toolkit is not available in Fedora 45 yet.
+# Enable with --with cuda once the toolkit ships (or comes from an external repo).
+%bcond cuda 0
+
 # run the test suite at build time
-%bcond_with check
 # build the test binaries only when the test suite runs
 %if %{with check}
 %global build_test ON
@@ -7,52 +19,24 @@
 %global build_test OFF
 %endif
 
-%bcond_with debug
 %if %{with debug}
 %global build_type DEBUG
 %else
 %global build_type RelWithDebInfo
 %endif
 
-# use dispatch, dl feature to dynamically pick backend.
-#
-# This is forced ON (below) — it is not a real build option. We %%global it rather
-# than using %%bcond_with so the carry-over patch stays a single line instead of
-# flipping a %%bcond on every sync. Splitting the GPU backends into separate
-# top-level packages only works when this feature is on: it lets the optional GPU
-# backend .so modules live in their own directory (a dedicated ggml backend dir)
-# instead of being linked into the llama-server binary. Without it, every backend
-# is linked into that one binary, so any backend .so missing at run time would
-# leave an unresolved symbol and fail to link/run.
-%global with_dl_backend 1
+# use dispatch, dl feature to dynamically pick backend
 %if %{with dl_backend}
 %global build_dl ON
-%global ggml_backend_dir %{_libdir}/ggml
+%global ggml_backend_dir %{_libdir}/llama.cpp
 %else
 %global build_dl OFF
 %endif
 
-%ifarch x86_64
-%bcond_without rocm
-%else
-%bcond_with rocm
-%endif
-%bcond_without vulkan
-# Primary GPU path on x86_64 (no ROCm there). Kept off by the toolchain gap;
-# enabled with --with cuda or by shipping cuda-toolkit in the build root.
-%bcond_without cuda
-
 %if %{with rocm}
 %global build_hip ON
-# the ROCm toolchain breaks compilation of the CPU components, especially on the
-# AVX-512 builds: clang gets stuck and never finishes. Disabled until Fedora 46,
-# where it should be fixed.
-#%%global toolchain rocm
-# hipcc does not support some clang flags
-#%%global build_cxxflags %%(echo %%{optflags} | sed -e 's/-fstack-protector-strong/-Xarch_host -fstack-protector-strong/' -e 's/-fcf-protection/-Xarch_host -fcf-protection/' -e 's/-mtls-dialect=gnu2//')
 %else
 %global build_hip OFF
-%global toolchain gcc
 %endif
 # gfx1250 has a problem
 # ggml/src/ggml-cuda/template-instances/../common.cuh:759:18: error:
@@ -63,7 +47,11 @@
 # gfx1170 and gfx1171 (RDNA4) are not a valid HIP build target on Fedora 44 with
 # ROCm 7.1 (no matching hardware/driver support), so keeping them makes the AMD
 # codegen fail. Revisit on Fedora 45 / Fedora 46 where they should build for sure.
+# gfx10-3-generic (RDNA2) was dropped in the same pass.
+# IMPORTANT: gfx1101 and gfx1103 are the maintainer's own GPUs — they must always
+# stay in this list, whatever upstream changes here (see AGENTS.md).
 %global rocm_gpu_list "gfx9-generic;gfx942;gfx950;gfx10-1-generic;gfx1100;gfx1101;gfx1102;gfx1103;gfx1150;gfx1151;gfx1152;gfx1153;gfx1200;gfx1201"
+%global _rocm_gpu_list "gfx1100"
 
 %if %{with vulkan}
 %global build_vulkan ON
@@ -130,6 +118,7 @@ BuildRequires:  python3dist(transformers)
 
 %if %{with rocm}
 BuildRequires:  hipblas-devel
+BuildRequires:  rccl-devel
 BuildRequires:  rocblas-devel
 BuildRequires:  rocm-comgr-devel
 BuildRequires:  rocm-hip-devel
@@ -148,8 +137,52 @@ BuildRequires:  vulkan-loader-devel
 BuildRequires:  cuda-toolkit
 %endif
 
+# Deviation from upstream: the meta package requires only the base runtime.
+# The GPU backends are optional add-ons (llama-cpp-rocm / -vulkan / -cuda);
+# forcing them here would defeat the point of the split and drag every backend
+# into every install. Install the backends you need explicitly.
+Requires:       %{name}-base%{?_isa} = %{version}-%{release}
+
+%package base
+Summary:        Base runtime for llama-cpp
 Requires:       curl
 Recommends:     numactl
+
+%description base
+Core runtime libraries and tools for llama-cpp.
+
+%if %{with rocm}
+%package rocm
+Summary:        ROCm (HIP) backend for llama-cpp
+Requires:       hipblas
+Requires:       rccl
+Requires:       rocblas
+
+%description rocm
+ROCm backend shared library for llama-cpp.
+%endif
+
+%if %{with vulkan}
+%package vulkan
+Summary:        Vulkan backend for llama-cpp
+
+%description vulkan
+Vulkan backend shared library for llama-cpp.
+%endif
+
+%if %{with cuda}
+%package cuda
+Summary:        CUDA backend for llama-cpp
+# CUDA runtime + cuBLAS + driver sonames. The ones actually NEEDED are also
+# pulled in by the automatic dependency generator, but listing them here keeps
+# the intent explicit so a missing libcuda.so.1 cannot slip through.
+Requires:       libcublas.so.13()(64bit)
+Requires:       libcudart.so.13()(64bit)
+Requires:       libcuda.so.1()(64bit)
+
+%description cuda
+CUDA backend shared library for llama-cpp.
+%endif
 
 %description
 The main goal of llama.cpp is to run the LLaMA model using 4-bit
@@ -168,52 +201,6 @@ Since then, the project has improved significantly thanks to many
 contributions. This project is mainly for educational purposes and
 serves as the main playground for developing new features for the
 ggml library.
-
-# Optional GPU backend libraries are split into their own top-level
-# subpackages (see the modularity plan in AGENTS.md). Each one installs its
-# libggml-*.so module into the dynamically loaded backend directory and requires
-# the base package at the exact same release, so a
-# backend and its CLI tools can never be installed at diverging versions.
-%if %{with cuda}
-%package cuda
-Summary:        CUDA backend for %{name}
-Requires:       %{name}%{?_isa} = %{version}-%{release}
-# CUDA runtime + cuBLAS + driver sonames. The ones actually NEEDED are also
-# pulled in by the automatic dependency generator, but listing them here keeps
-# the intent explicit so a missing libcuda.so.1 cannot slip through.
-Requires:       libcublas.so.13()(64bit)
-Requires:       libcudart.so.13()(64bit)
-Requires:       libcuda.so.1()(64bit)
-
-%description cuda
-The CUDA GPU backend for the ggml library used by %{name}.
-Provides %{_libdir}/ggml/libggml-cuda.so, which the CLI tools
-load dynamically at runtime.
-%endif
-
-%if %{with vulkan}
-%package vulkan
-Summary:        Vulkan backend for %{name}
-Requires:       %{name}%{?_isa} = %{version}-%{release}
-
-%description vulkan
-The Vulkan GPU backend for the ggml library used by %{name}.
-Provides %{_libdir}/ggml/libggml-vulkan.so, which the CLI tools
-load dynamically at runtime.
-%endif
-
-%if %{with rocm}
-%package hip
-Summary:        ROCm/HIP backend for %{name}
-Requires:       %{name}%{?_isa} = %{version}-%{release}
-Requires:       hipblas
-Requires:       rocblas
-
-%description hip
-The ROCm/HIP GPU backend for the ggml library used by %{name}.
-Provides %{_libdir}/ggml/libggml-hip.so, which the CLI tools
-load dynamically at runtime.
-%endif
 
 %package devel
 Summary:        Port of Facebook's LLaMA model in C/C++
@@ -260,38 +247,16 @@ sed -i -e 's@add_library(${TARGET}@add_library(${TARGET} STATIC @' tools/server/
 
 %build
 
-%if %{with rocm}
-export HIPCC_COMPILE_FLAGS_APPEND="--offload-compress"
-# Because the ROCm toolchain is broken, we drive hipcc only for the ROCm files
-# (as upstream recommends) and let the normal compiler build the CPU components.
-# We can reconsider this in Fedora 46, where it should be fixed.
-# The -Xarch_device flags tune the GPU (device) codegen to -O3 with no debug
-# info; they are HIP-only and must NOT go into the global CMAKE_CXX_FLAGS_*,
-# which the CPU files compile with g++ (g++ rejects -Xarch_device).
-hip_device_flags="-Xarch_device -O3 -Xarch_device -g0"
-hip_cflags="${HIPCC_COMPILE_FLAGS_APPEND} ${hip_device_flags} $(rpm --define 'toolchain rocm' --eval '%%{build_cxxflags}' | sed -e 's/-fstack-protector-strong/-Xarch_host -fstack-protector-strong/' -e 's/-fcf-protection/-Xarch_host -fcf-protection/' -e 's/-mtls-dialect=gnu2//')"
-# Upstream's RELWITHDEBINFO flags carried -DNDEBUG (its DEBUG line deliberately
-# keeps asserts). CMake's HIP language adds no per-config -DNDEBUG default the
-# way CXX does, and Fedora's optflags lack it, so add it explicitly for
-# non-debug builds to match upstream's release-build intent.
-%if "%{build_type}" != "DEBUG"
-hip_cflags="${hip_cflags} -DNDEBUG"
-%endif
-hip_ldflags="$(rpm --define 'toolchain rocm' --eval '%%{build_ldflags}')"
-export HIPCXX="$(hipconfig -l)/clang"
-export HIP_PATH="$(hipconfig -R)"
-export ROCM_PATH="%{_prefix}"
-
-%if %{with check}
-# Building all the gpu's does not make sense
-# Build only the first one
-gpu=`rocm_agent_enumerator | head -n 1`
-%endif
-
-%endif
-
+# GGML_NATIVE=OFF: keep the build portable — per-ISA CPU variants come from
+# GGML_CPU_ALL_VARIANTS (dl mode) — and GGML_NATIVE is incompatible with
+# GGML_BACKEND_DL (CMake errors out; Koji only escapes it by setting
+# SOURCE_DATE_EPOCH, a local rpmbuild does not). Set it unconditionally so
+# both build paths work.
 %cmake \
     -DCMAKE_BUILD_TYPE=%{build_type} \
+    -DCMAKE_HIP_FLAGS="--offload-compress" \
+    -DCMAKE_HIP_FLAGS_DEBUG="-O0 -g -Xarch_device -O3 -Xarch_device -g0" \
+    -DCMAKE_HIP_FLAGS_RELWITHDEBINFO="-O2 -g -DNDEBUG -Xarch_device -O3 -Xarch_device -g0" \
     -DCMAKE_INSTALL_LIBDIR=%{_lib} \
     -DCMAKE_SKIP_RPATH=ON \
     -DGGML_AMX_TILE=%{build_dl} \
@@ -310,26 +275,18 @@ gpu=`rocm_agent_enumerator | head -n 1`
     -DGGML_BMI2=%{build_dl} \
     -DGGML_F16C=%{build_dl} \
     -DGGML_FMA=%{build_dl} \
+    -DGGML_NATIVE=OFF \
     -DGGML_HIP=%{build_hip} \
-%if %{with rocm}
-    -DCMAKE_HIP_FLAGS="${hip_cflags}" \
-    -DCMAKE_SHARED_LINKER_FLAGS_HIP="${hip_ldflags}" \
-    -DCMAKE_EXE_LINKER_FLAGS_HIP="${hip_ldflags}" \
-%endif
+    -DGGML_HIP_RCCL=%{build_hip} \
     -DGGML_OPENMP=OFF \
     -DGGML_VULKAN=%{build_vulkan} \
     -DGGML_VULKAN_SHADERC_SYSTEM=ON \
     -DGGML_CUDA=%{build_cuda} \
 %if %{with cuda}
-    -DGGML_NATIVE=OFF \
     -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.5/bin/nvcc \
     -DCMAKE_CUDA_FLAGS="-Xcompiler -fPIC" \
 %endif
-%if %{with check}
-    -DGPU_TARGETS=${gpu} \
-%else
     -DGPU_TARGETS=%{rocm_gpu_list} \
-%endif
     -DLLAMA_BUILD_EXAMPLES=OFF \
     -DLLAMA_BUILD_IS_DEV=OFF \
     -DLLAMA_BUILD_TESTS=%{build_test} \
@@ -341,8 +298,6 @@ gpu=`rocm_agent_enumerator | head -n 1`
 
 %install
 %cmake_install
-
-rm -rf %{buildroot}%{_libdir}/libggml_shared.*
 
 # Static libraries are used in build, do not package them
 rm -rf %{buildroot}%{_libdir}/lib*.a
@@ -357,6 +312,9 @@ rm -rf %{buildroot}%{_bindir}/test-*
 
 %files
 %license LICENSE
+%doc README.md
+
+%files base
 %{_libdir}/libllama.so.*
 %{_libdir}/libllama-common.so.*
 %{_libdir}/libmtmd.so.*
@@ -378,44 +336,44 @@ rm -rf %{buildroot}%{_bindir}/test-*
 %{_bindir}/llama-tokenize
 %{_bindir}/llama-tts
 %if %{with dl_backend}
-%dir %{_libdir}/ggml
-# CPU backend lives next to the GPU ones; the base package owns it so the CLI
-# tools run without pulling in a GPU backend subpackage.
-%{_libdir}/ggml/libggml-cpu-*.so
+%dir %{_libdir}/llama.cpp
+%{_libdir}/llama.cpp/libggml-cpu-*.so
 %else
 %{_bindir}/llama-cvector-generator
 %{_bindir}/llama-export-lora
 %{_libdir}/libggml-cpu.so.*
-%if %{with rocm}
-%{_libdir}/libggml-hip.so.*
-%endif
-%if %{with vulkan}
-%{_libdir}/libggml-vulkan.so.*
-%endif
 %endif
 
-# The GPU backend modules above ship in their own subpackages (declared before
-# %%package devel). Each %%files block is named after its package so assignment is
-# unambiguous.
-%if %{with cuda}
-%files cuda
-%{_libdir}/ggml/libggml-cuda.so*
+%if %{with rocm}
+%files rocm
+%if %{with dl_backend}
+%{_libdir}/llama.cpp/libggml-hip.so
+%else
+%{_libdir}/libggml-hip.so.*
+%endif
 %endif
 
 %if %{with vulkan}
 %files vulkan
-%{_libdir}/ggml/libggml-vulkan.so*
+%if %{with dl_backend}
+%{_libdir}/llama.cpp/libggml-vulkan.so
+%else
+%{_libdir}/libggml-vulkan.so.*
+%endif
 %endif
 
-%if %{with rocm}
-%files hip
-%{_libdir}/ggml/libggml-hip.so*
+%if %{with cuda}
+%files cuda
+%if %{with dl_backend}
+%{_libdir}/llama.cpp/libggml-cuda.so
+%else
+%{_libdir}/libggml-cuda.so.*
+%endif
 %endif
 
 %files devel
 %dir %{_libdir}/cmake/llama
 %dir %{_libdir}/cmake/ggml
-%doc README.md
 %{_includedir}/gguf.h
 %{_includedir}/ggml*.h
 %{_includedir}/llama*.h
@@ -428,6 +386,15 @@ rm -rf %{buildroot}%{_bindir}/test-*
 %{_libdir}/cmake/llama/*.cmake
 %{_libdir}/cmake/ggml/*.cmake
 %{_libdir}/pkgconfig/llama.pc
+%if %{without dl_backend}
+%{_libdir}/libggml-cpu.so
+%if %{with rocm}
+%{_libdir}/libggml-hip.so
+%endif
+%if %{with vulkan}
+%{_libdir}/libggml-vulkan.so
+%endif
+%endif
 
 %changelog
 %autochangelog

@@ -11,7 +11,7 @@ A personal fork of the Fedora `llama-cpp` RPM package. It packages Facebook's [`
 Two things drive these changes:
 
 1. **CUDA support** — enabling the CUDA GPU backend (`libggml-cuda`) so you can run inference on NVIDIA GPUs.
-2. **Modular GPU backends** — instead of bundling every optional backend into one monolithic package, each GPU backend now ships as its own top-level RPM.
+2. **Modular GPU backends** — instead of bundling every optional backend into one monolithic package, each GPU backend ships as its own top-level RPM.
 
 For build details see [`llama-cpp.spec`](./llama-cpp.spec). This page focuses on how to keep the fork in sync with upstream.
 
@@ -23,14 +23,17 @@ If you don't need a specific version or want to build locally, follow the change
 
 ## Split packages for each ggml backend
 
-| Package | Backend | Library |
-| --- | --- | --- |
-| `llama-cpp` | CPU only | base library + CLI tools |
-| `llama-cpp-hip` | ROCm (AMD) | `libggml-hip` |
-| `llama-cpp-vulkan` | Vulkan | `libggml-vulkan` |
-| `llama-cpp-cuda` | CUDA (NVIDIA) | `libggml-cuda` |
+| Package | Contents |
+| --- | --- |
+| `llama-cpp` | Meta-package: pulls in the base runtime only |
+| `llama-cpp-base` | CPU runtime libraries + CLI tools |
+| `llama-cpp-rocm` | ROCm (AMD) backend — `libggml-hip` |
+| `llama-cpp-vulkan` | Vulkan backend — `libggml-vulkan` |
+| `llama-cpp-cuda` | CUDA (NVIDIA) backend — `libggml-cuda` |
 
-The base `llama-cpp` package installs the CPU-only artifacts; each backend package depends on it and pulls in only the library and build/runtime dependencies it needs. Turn a backend on or off at build time with the spec's `%bcond_with` / `%if %{with}` options (`rocm`, `vulkan`, `cuda`).
+The GPU backends are **optional add-ons**: unlike upstream Fedora (where the meta package force-installs every backend), `llama-cpp` here requires only `llama-cpp-base`, so installing it never drags in GPU backends you don't have. Install the backends you need explicitly.
+
+Each backend is toggled at build time by a `%bcond` at the top of the spec (new `%bcond <name> <default>` syntax): `vulkan` and `rocm` (x86_64 only) default **on**, `cuda` defaults **off** (no `cuda-toolkit` in Fedora 45 yet), `dl_backend` (the dynamic backend dispatch the split relies on) defaults **on**. Override with e.g. `--with cuda` or `--without vulkan`.
 
 ## Change carry-over workflow
 
