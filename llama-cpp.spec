@@ -270,6 +270,13 @@ export HIPCC_COMPILE_FLAGS_APPEND="--offload-compress"
 # which the CPU files compile with g++ (g++ rejects -Xarch_device).
 hip_device_flags="-Xarch_device -O3 -Xarch_device -g0"
 hip_cflags="${HIPCC_COMPILE_FLAGS_APPEND} ${hip_device_flags} $(rpm --define 'toolchain rocm' --eval '%%{build_cxxflags}' | sed -e 's/-fstack-protector-strong/-Xarch_host -fstack-protector-strong/' -e 's/-fcf-protection/-Xarch_host -fcf-protection/' -e 's/-mtls-dialect=gnu2//')"
+# Upstream's RELWITHDEBINFO flags carried -DNDEBUG (its DEBUG line deliberately
+# keeps asserts). CMake's HIP language adds no per-config -DNDEBUG default the
+# way CXX does, and Fedora's optflags lack it, so add it explicitly for
+# non-debug builds to match upstream's release-build intent.
+%if "%{build_type}" != "DEBUG"
+hip_cflags="${hip_cflags} -DNDEBUG"
+%endif
 hip_ldflags="$(rpm --define 'toolchain rocm' --eval '%%{build_ldflags}')"
 export HIPCXX="$(hipconfig -l)/clang"
 export HIP_PATH="$(hipconfig -R)"
